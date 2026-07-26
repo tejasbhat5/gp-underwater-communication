@@ -65,7 +65,8 @@ def test_traffic_generates_blocks():
     import yaml
     with open("config/default.yaml") as f:
         cfg = yaml.safe_load(f)
-    import numpy as np
+    # pyrefly: ignore [missing-import]
+    import numpy as np 
     rng = np.random.default_rng(0)
     tg = TrafficGenerator(cfg["traffic"], rng)
     blocks = tg.generate_for_interval(0.0, 10.0)

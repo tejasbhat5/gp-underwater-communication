@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+# pyrefly: ignore [missing-import]
 import numpy as np
 import yaml
 
@@ -76,9 +77,10 @@ class SimulationState:
     delivered : list[Block]
         Blocks fully serialised and delivered this step.
     dropped : list[Block]
-        Blocks dropped this step (channel loss or overflow).
+        Blocks dropped this step (channel loss or queue overflow).
     expired : list[Block]
-        Blocks whose deadline passed before delivery this step.
+        Blocks whose deadline passed before delivery this step (includes
+        backlog blocks and in-flight blocks that expired mid-transmission).
     held : list[Block]
         Blocks the controller chose to defer (HOLD) this step.
     """
@@ -366,13 +368,29 @@ class Network:
         # 5. Service in-flight blocks (byte-budget serialisation, §10.2).
         for lid in self._channels.link_ids:
             ls = states[lid]
-            if not ls.available:
-                continue
             inflight = self._in_flight[lid]
             if inflight is None:
                 # Nothing in flight; nothing to do this step.
                 continue
-            # Byte budget for this step = rate_bps / 8 * dt (§10.2).
+
+            # 5a. Expire the in-flight block if its deadline has passed.
+            # This prevents expired blocks from occupying the transmission
+            # slot indefinitely (§4.3 accounting identity).  This check runs
+            # even when the link is unavailable, so that blocks stranded on
+            # a severed link still expire and free the slot.
+            if inflight.block.deadline <= self._t:
+                expired.append(inflight.block)
+                self._channels.dequeue(lid, inflight.block.size_bytes)
+                self._in_flight[lid] = None
+                # Immediately promote the next queued block, if any.
+                self._promote_if_idle(lid)
+                continue
+
+            # Skip transmission if the link is unavailable this step.
+            if not ls.available:
+                continue
+
+            # 5b. Byte budget for this step = rate_bps / 8 * dt (§10.2).
             budget = ls.rate_bps / 8.0 * dt
             inflight.remaining_bytes -= budget
             if inflight.remaining_bytes <= 0.0:

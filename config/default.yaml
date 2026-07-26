@@ -1,0 +1,345 @@
+# =============================================================================
+# config/default.yaml
+# Underwater Data Centre — GP Communication Controller
+# =============================================================================
+# Owner: Student A (Simulation & Physics)
+# Responsibilities: underwater channels, link degradation, failure scenarios,
+#                   traffic generation.
+#
+# This file is the SINGLE SOURCE OF TRUTH for Student A's modules:
+#   channel.py, traffic.py, network.py, scenarios.py
+#
+# Every numerical value references a specific section of the methodology.
+# Values NOT present in the methodology are explicitly declared as
+# "MODELLING ASSUMPTION" with justification (per methodology §11).
+#
+# GP/evolution configuration (§6.3) and baselines (§7) are OWNED BY STUDENT B
+# and are intentionally NOT included in this file.
+# Statistics/evaluation configuration (§9) is OWNED BY STUDENT C and is
+# intentionally NOT included in this file.
+#
+# CALIBRATION RULE (§10.4, Gate G1): if calibration fails, ONLY
+# arrival_rate_per_s may be adjusted, then re-locked. Change nothing else.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# SIMULATION CONTROL
+# ---------------------------------------------------------------------------
+# Timestep and episode duration drive the byte-budget service loop (§10.2)
+# and the traffic/channel update cadence.
+# ---------------------------------------------------------------------------
+simulation:
+  timestep_s: 0.001            # §10.2 | Byte-budget service loop granularity
+                               #   Budget = rate_bps / 8 * timestep_s
+                               #   1 ms is fine enough for acoustic serialisation
+                               #   (50 kbps => 50 bits/ms => ~6 bytes/ms) while
+                               #   keeping total step count tractable.
+                               #   Units: seconds. Matters: sets the simulation
+                               #   clock resolution for queue service + channel
+                               #   update + traffic arrival sampling.
+  episode_duration_s: 60.0     # MODELLING ASSUMPTION — not in methodology.
+                               #   Justification: at arrival_rate_per_s = 20
+                               #   (§2.2), 60 s yields ~1200 blocks per episode,
+                               #   enough for stable PDR/latency statistics.
+                               #   Short enough to keep total training time
+                               #   practical.
+                               #   Units: seconds. Matters: fixes the statistical
+                               #   sample size per episode.
+
+# ---------------------------------------------------------------------------
+# LINK DEFINITIONS — §2.1 "The three links"
+# ---------------------------------------------------------------------------
+# Base parameters are taken verbatim from the §2.1 table.
+#
+# Propagation is derived as distance / v (§2.1 note on latency), where:
+#   v_fiber   = 2.0e8   m/s
+#   v_optical = 2.25e8  m/s
+#   v_acoustic= 1500    m/s
+# Modem latency is a SEPARATE additive term (§2.1). Total block latency is:
+#   latency = propagation + modem + queueing_wait + size_bytes*8 / rate_bps
+# The final serialisation term is what makes acoustic painful for large
+# blocks and is the physical mechanism the whole paper depends on (§2.1).
+#
+# Degradation sensitivity S_x (§5) is NOT numerically specified in the
+# methodology; values below are MODELLING ASSUMPTIONS ordered by the
+# "Degradation sensitivity" column (Low / Medium / High) in §2.1.
+# ---------------------------------------------------------------------------
+links:
+  fiber:
+    rate_bps: 200_000_000      # §2.1 table | Fibre bandwidth | 200 Mbps.
+                               #   NOTE (§2.1): this is the modelled PER-RACK
+                               #   SHARE of the shore uplink, NOT the physical
+                               #   fibre capacity. Modelling the full 1000 Mbps
+                               #   makes fibre effectively infinite against any
+                               #   tractable offered load and destroys the
+                               #   problem (defect D1 in v1.0). Units: bits/s.
+    distance_m: 20_000         # §2.1 table | Fibre link length | 20 km.
+                               #   Units: metres. Matters: feeds propagation
+                               #   delay = distance / v.
+    propagation_speed_mps: 200_000_000  # §2.1 note | v_fibre = 2e8 m/s.
+                               #   Units: meters per second (m/s).
+                               #   Matters: propagation delay = distance / v.
+                               #   NOTE: any Python module reading this config
+                               #   (especially channel.py) MUST use the key
+                               #   name `propagation_speed_mps`.
+    modem_latency_ms: 1.0      # §2.1 table | Fibre modem processing | 1.0 ms.
+                               #   Units: ms. Matters: additive fixed latency.
+    loss_rate: 0.001           # §2.1 table | Fibre packet loss | 0.1%.
+                               #   Units: fraction in [0,1]. Matters: drives
+                               #   dropped_channel in the accounting identity.
+    snr_db: 40.0               # §2.1 table | Fibre SNR | 40 dB.
+                               #   Units: dB. Matters: GP terminal snr_norm
+                               #   = snr_db / 40.0 (§6.1).
+    degradation_sensitivity:   # §5 | S_x per-link sensitivity. NOT numerically
+                               #   specified in methodology.
+      rate: 0.05               # MODELLING ASSUMPTION | Low sensitivity (§2.1).
+                               #   Fibre is robust. Units: dimensionless.
+                               #   Matters: rate_eff = rate_base*(1 - D*S_rate).
+      latency: 0.02            # MODELLING ASSUMPTION | Low sensitivity.
+      loss: 0.10               # MODELLING ASSUMPTION | Low sensitivity.
+      snr: 0.05                # MODELLING ASSUMPTION | Low sensitivity.
+    queue_capacity_bytes: 10_000_000  # MODELLING ASSUMPTION — intentionally
+                               #   smaller than a single STORAGE block (20 MB)
+                               #   so overflow is possible under congestion/
+                               #   failure scenarios. Sized to comfortably hold
+                               #   several SENSOR/TELEMETRY blocks. Units: bytes.
+                               #   Matters: drives overflow_rate and
+                               #   is_congested terminal.
+
+  optical:
+    rate_bps: 100_000_000      # §2.1 table | Optical wireless bandwidth | 100 Mbps.
+    distance_m: 50             # §2.1 table | Optical link length | 50 m.
+    propagation_speed_mps: 225_000_000  # §2.1 note | v_optical = 2.25e8 m/s.
+    modem_latency_ms: 5.0      # §2.1 table | Optical modem processing | 5.0 ms.
+    loss_rate: 0.02            # §2.1 table | Optical loss | 2%.
+    snr_db: 25.0               # §2.1 table | Optical SNR | 25 dB.
+    degradation_sensitivity:   # §5 | Medium sensitivity (§2.1).
+      rate: 0.15                # MODELLING ASSUMPTION | Medium.
+      latency: 0.10             # MODELLING ASSUMPTION | Medium.
+      loss: 0.25                # MODELLING ASSUMPTION | Medium.
+      snr: 0.15                 # MODELLING ASSUMPTION | Medium.
+    queue_capacity_bytes: 10_000_000  # MODELLING ASSUMPTION — intentionally
+                               #   smaller than a single STORAGE block (20 MB)
+                               #   so overflow is possible under congestion/
+                               #   failure scenarios. Sized to comfortably hold
+                               #   several SENSOR/TELEMETRY blocks. Units: bytes.
+                               #   Matters: drives overflow_rate and
+                               #   is_congested terminal.
+
+  acoustic:
+    rate_bps: 50_000           # §2.1 table | Acoustic bandwidth | 0.05 Mbps
+                               #   = 50 kbps. ~4000x slower than fibre; the
+                               #   entire paper depends on this. Units: bits/s.
+    distance_m: 300            # §2.1 table | Acoustic link length | 300 m.
+    propagation_speed_mps: 1500  # §2.1 note | v_acoustic = 1500 m/s (sound in
+                               #   water). Units: meters per second (m/s).
+                               #   NOTE: any Python module reading this config
+                               #   (especially channel.py) MUST use the key
+                               #   name `propagation_speed_mps`.
+    modem_latency_ms: 50.0     # §2.1 table | Acoustic modem processing | 50 ms.
+    loss_rate: 0.08            # §2.1 table | Acoustic loss | 8%.
+    snr_db: 15.0               # §2.1 table | Acoustic SNR | 15 dB.
+    degradation_sensitivity:   # §5 | High sensitivity (§2.1).
+      rate: 0.30               # MODELLING ASSUMPTION | High.
+      latency: 0.25            # MODELLING ASSUMPTION | High.
+      loss: 0.40               # MODELLING ASSUMPTION | High.
+      snr: 0.30                 # MODELLING ASSUMPTION | High.
+    queue_capacity_bytes: 10_000_000  # MODELLING ASSUMPTION — intentionally
+                               #   smaller than a single STORAGE block (20 MB)
+                               #   so overflow is possible under congestion/
+                               #   failure scenarios. Sized to comfortably hold
+                               #   several SENSOR/TELEMETRY blocks. Units: bytes.
+                               #   Matters: drives overflow_rate and
+                               #   is_congested terminal.
+
+# ---------------------------------------------------------------------------
+# CHANNEL MODEL — §5
+# ---------------------------------------------------------------------------
+# Effective parameters at each timestep (§5):
+#   rate_eff = max(0, rate_base*(1 - D*S_rate) + N(0, sigma_rate * rate_base))
+#   lat_eff  = max(0, lat_base *(1 + D*S_lat)   + N(0, sigma_latency * lat_base))
+#   loss_eff = clip(0,1, loss_base + D*S_loss*(1 - loss_base) + N(0, sigma_loss))
+#   snr_eff  = max(0, snr_base  * (1 - D*S_snr)   + N(0, sigma_snr))
+# where D in [0,1] is the global degradation knob and S_x the per-link
+# sensitivity (defined per link above).
+#
+# The Gaussian noise standard deviations are NOT given in the methodology.
+# §11 explicitly states several v1.0 parameters were not literature-traceable
+# and must be re-declared as modelling assumptions. The values below are
+# MODELLING ASSUMPTIONS: small relative to base magnitudes so noise perturbs
+# but does not dominate the degradation structure.
+# ---------------------------------------------------------------------------
+channel:
+  noise:
+    sigma_rate: 0.02           # MODELLING ASSUMPTION | sigma_rate is a
+                               #   FRACTION of the base rate (2% of rate_base).
+                               #   Units: dimensionless fraction. The
+                               #   implementation MUST interpret it as
+                               #   N(0, sigma_rate * rate_base), i.e. the noise
+                               #   standard deviation is scaled by the base
+                               #   rate. Matters: introduces stochastic channel
+                               #   variation and reduces overfitting to
+                               #   deterministic channel behaviour (§1.2).
+    sigma_latency: 0.01        # MODELLING ASSUMPTION | sigma_latency is a
+                               #   FRACTION of the base latency (1% of lat_base).
+                               #   Units: dimensionless fraction. The
+                               #   implementation MUST interpret it as
+                               #   N(0, sigma_latency * lat_base), i.e. the noise
+                               #   standard deviation is scaled by the base
+                               #   latency. Matters: introduces stochastic
+                               #   channel variation and reduces overfitting to
+                               #   deterministic channel behaviour.
+    sigma_loss: 0.005          # MODELLING ASSUMPTION | sigma_loss is an
+                               #   ABSOLUTE value (0.5%). Units: fraction in
+                               #   [0,1]. The implementation uses it directly
+                               #   as N(0, sigma_loss) — NO base scaling.
+    sigma_snr: 0.5             # MODELLING ASSUMPTION | sigma_snr is an
+                               #   ABSOLUTE value (0.5 dB). Units: dB. The
+                               #   implementation uses it directly as
+                               #   N(0, sigma_snr) — NO base scaling.
+
+  # Acoustic jamming — §5. A FailureEvent subclass, active when
+  # jamming_active. Modelled as COMMUNICATION degradation, explicitly NOT
+  # the disk-level resonance attack of Sheldon et al. (§5, §11).
+  jamming:
+    I_jam_db_min: 20           # §5 | Minimum jamming SNR penalty | 20 dB.
+                               #   I_jam_db in [20, 60]. Units: dB. Matters:
+                               #   snr_jam = max(0, snr_acoustic - I_jam_db).
+    I_jam_db_max: 60           # §5 | Maximum jamming SNR penalty | 60 dB.
+    I_max: 60                  # §5 | Normalisation constant | I_max = 60.
+                               #   Units: dB. Matters:
+                               #   loss_jam = min(1, loss_acoustic + 0.4*I_jam_db/I_max).
+
+# ---------------------------------------------------------------------------
+# TRAFFIC GENERATION — §2.2
+# ---------------------------------------------------------------------------
+# We model data BLOCKS, not fixed-size packets (§2.2). Heterogeneous block
+# size is what creates the interesting policy space. Arrivals are Poisson
+# (§2.2). Block sizes are lognormal around the mean (§2.2: size_std_fraction).
+# TTL is drawn from a truncated normal (§2.2: ttl_s {mean, std, min}).
+# ---------------------------------------------------------------------------
+traffic:
+  arrival_rate_per_s: 20       # §2.2 | Poisson lambda | 20 blocks/s.
+                               #   Units: blocks/s. Matters: this is the ONLY
+                               #   parameter that may be adjusted if G1
+                               #   calibration fails (§10.4). Offered load
+                               #   = lambda * E[size] * 8 ~= 177 Mbps (§2.3).
+
+  mix:                         # §2.2 | Traffic mix fractions. Must sum to 1.
+    SENSOR: 0.60               # §2.2 | 60% — bulk of traffic.
+    CONTROL: 0.15              # §2.2 | 15%.
+    TELEMETRY: 0.15            # §2.2 | 15%.
+    STORAGE: 0.05              # §2.2 | 5%.
+    EMERGENCY: 0.05            # §2.2 | 5%.
+
+  block_types:                 # §2.2 table | Block type definitions.
+                               #   Priority codes: 0=CRITICAL, 1=HIGH,
+                               #   2=MEDIUM, 3=LOW (§4.1 Priority IntEnum).
+    EMERGENCY:
+      size_bytes: 2_000        # §2.2 table | 2 KB. Acoustic service 0.3 s.
+      priority: 0              # §2.2 table | CRITICAL.
+    CONTROL:
+      size_bytes: 10_000       # §2.2 table | 10 KB. Acoustic service 1.6 s.
+      priority: 1              # §2.2 table | HIGH.
+    SENSOR:
+      size_bytes: 50_000       # §2.2 table | 50 KB. Acoustic service 8 s
+                               #   (marginal — 27% of 30 s deadline).
+      priority: 3              # §2.2 table | LOW.
+    TELEMETRY:
+      size_bytes: 500_000      # §2.2 table | 500 KB. Acoustic service 80 s
+                               #   (expires — 2.7x deadline).
+      priority: 2              # §2.2 table | MEDIUM.
+    STORAGE:
+      size_bytes: 20_000_000   # §2.2 table | 20 MB. Acoustic service 3200 s
+                               #   (hopeless — 107x deadline).
+      priority: 2              # §2.2 table | MEDIUM.
+
+  size_std_fraction: 0.2       # §2.2 | Lognormal std around the mean above.
+                               #   Each block's actual size is drawn from
+                               #   lognormal(mean, std_fraction * mean).
+                               #   Units: fraction. Matters: creates the
+                               #   heterogeneous block sizes that define the
+                               #   policy space.
+
+  ttl:                         # §2.2 | ttl_s: {mean: 30, std: 10, min: 5}.
+                               #   TTL drawn from truncated normal(30, 10,
+                               #   min=5). Units: seconds. Matters: a block
+                               #   not delivered within its TTL counts as a
+                               #   failure (expired) in the accounting
+                               #   identity (§4.3).
+    mean_s: 30.0               # §2.2 | Mean TTL | 30 s.
+    std_s: 10.0                # §2.2 | Std TTL | 10 s.
+    min_s: 5.0                 # §2.2 | Minimum TTL | 5 s.
+
+# ---------------------------------------------------------------------------
+# SCENARIOS — §8 (5 scenarios, reduced from 7)
+# ---------------------------------------------------------------------------
+# NOTE: optical wireless models local rack-to-rack communication and is
+# physically independent of the shore fibre uplink. Therefore, fiber_severed
+# events do NOT affect optical links.
+#
+# Each scenario sets the global degradation knob D and failure-event flags
+# consumed by channel.py / scenarios.py. D in [0,1] scales the per-link
+# degradation sensitivities S_x (§5).
+#
+# Training scenarios (GP sees these during evolution):
+#   normal, cable_severed, acoustic_degraded
+# Held-out scenarios (GP never sees these during evolution):
+#   acoustic_jamming, compound_failure
+# ---------------------------------------------------------------------------
+scenarios:
+  # --- Training scenarios -------------------------------------------------
+  normal:
+    D: 0.0                     # §8 | Global degradation knob | 0.0 (none).
+                               #   Units: dimensionless in [0,1]. Matters:
+                               #   baseline; rho = 0.59 (§2.3).
+    fiber_severed: false        # §8 | Fibre available.
+    jamming_active: false       # §8 | No acoustic jamming.
+    acoustic_snr_degradation: 0.0  # §8 | No acoustic-specific SNR hit.
+
+  cable_severed:
+    D: 0.3                     # §8 | Global degradation | 0.3. Mild
+                               #   environmental degradation on surviving
+                               #   links. rho = 1.77 (§2.3) — overloaded.
+    fiber_severed: true         # §8 | Fibre severed at t=0. Only optical
+                               #   (100 Mbps) + acoustic (0.05 Mbps) remain.
+    jamming_active: false       # §8 | No jamming.
+    acoustic_snr_degradation: 0.0  # §8 | No acoustic-specific SNR hit.
+
+  acoustic_degraded:
+    D: 0.6                     # §8 | Global degradation | 0.6. High global
+                               #   degradation plus acoustic-specific hit.
+                               #   rho ~= 0.59 (fibre+optical still up).
+    fiber_severed: false        # §8 | Fibre available.
+    jamming_active: false       # §8 | No jamming.
+    acoustic_snr_degradation: 0.7  # §8 | Acoustic SNR ramped to 70% of base
+                               #   over the episode (15 dB -> ~4.5 dB eff).
+                               #   Units: fraction of base SNR.
+
+  # --- Held-out scenarios ------------------------------------------------
+  acoustic_jamming:
+    D: 0.2                     # §8 | Global degradation | 0.2. Low — the
+                               #   problem is specifically acoustic jamming.
+    fiber_severed: false        # §8 | Fibre available.
+    jamming_active: true        # §8 | Acoustic jamming active.
+    I_jam_db: 40                # §8 | Fixed jamming intensity for this
+                               #   scenario | 40 dB. This scenario-level value
+                               #   OVERRIDES the random sampling range defined
+                               #   by channel.jamming.I_jam_db_min and
+                               #   I_jam_db_max. The implementation should
+                               #   verify whether the min/max values are used
+                               #   elsewhere before removing them.
+                               #   snr_jam = max(0, 15 - 40) = 0 dB.
+                               #   loss_jam = min(1, 0.08 + 0.4*40/60) ~= 0.347.
+                               #   Units: dB.
+    acoustic_snr_degradation: 0.0  # §8 | No acoustic-specific SNR hit beyond
+                               #   jamming.
+
+  compound_failure:
+    D: 0.4                     # §8 | Global degradation | 0.4. Moderate.
+                               #   rho = 1.77 (overloaded) AND acoustic
+                               #   degraded — the hardest case (§2.3).
+    fiber_severed: true         # §8 | Fibre severed.
+    jamming_active: false       # §8 | No jamming.
+    acoustic_snr_degradation: 0.5  # §8 | Acoustic SNR at 50% of base
+                               #   (15 dB -> 7.5 dB). Units: fraction.

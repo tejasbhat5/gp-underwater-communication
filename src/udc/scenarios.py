@@ -71,18 +71,50 @@ class ScenarioRegistry:
         Args:
             scenarios_cfg: The ``scenarios`` section of
                 ``config/default.yaml``.
+
+        Raises:
+            ValueError: If the ``scenarios`` section is empty, or if any
+                scenario has ``D`` or ``acoustic_snr_degradation`` outside
+                ``[0, 1]``, or a negative ``i_jam_db``.
         """
+        if not scenarios_cfg:
+            raise ValueError(
+                "The 'scenarios' configuration section is empty; at least "
+                "one scenario must be defined."
+            )
+
         self._scenarios: dict[str, Scenario] = {}
         for name, cfg in scenarios_cfg.items():
+            D = float(cfg["D"])
+            if not (0.0 <= D <= 1.0):
+                raise ValueError(
+                    f"Scenario {name!r}: D must be in [0, 1], got {D}"
+                )
+
+            snr_deg = float(cfg["acoustic_snr_degradation"])
+            if not (0.0 <= snr_deg <= 1.0):
+                raise ValueError(
+                    f"Scenario {name!r}: acoustic_snr_degradation must be "
+                    f"in [0, 1], got {snr_deg}"
+                )
+
             # i_jam_db is optional; absent => None (random draw in channel).
             i_jam = cfg.get("i_jam_db")
+            if i_jam is not None:
+                i_jam = float(i_jam)
+                if i_jam < 0.0:
+                    raise ValueError(
+                        f"Scenario {name!r}: i_jam_db must be >= 0, "
+                        f"got {i_jam}"
+                    )
+
             self._scenarios[name] = Scenario(
                 name=name,
-                D=float(cfg["D"]),
+                D=D,
                 fiber_severed=bool(cfg["fiber_severed"]),
                 jamming_active=bool(cfg["jamming_active"]),
-                acoustic_snr_degradation=float(cfg["acoustic_snr_degradation"]),
-                i_jam_db=float(i_jam) if i_jam is not None else None,
+                acoustic_snr_degradation=snr_deg,
+                i_jam_db=i_jam,
                 training=name in _TRAINING_SCENARIOS,
             )
         logger.debug(

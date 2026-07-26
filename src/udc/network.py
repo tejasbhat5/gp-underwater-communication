@@ -36,6 +36,7 @@ References: §2.1, §2.2, §4.3, §5, §8, §10.2.
 from __future__ import annotations
 
 import logging
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -124,6 +125,13 @@ class Network:
     drives the discrete-time loop.  The GP controller is injected via the
     :class:`udc.contract.Controller` protocol; ``Network`` never imports or
     instantiates a concrete controller.
+
+    Each link has a real FIFO transmission queue (``deque[Block]``) plus at
+    most one in-flight block.  When a block is enqueued it is appended to the
+    link's queue; if the link is idle the head of the queue is immediately
+    promoted to in-flight.  When an in-flight block finishes, the next queued
+    block (if any) is automatically promoted, so queued blocks are never lost
+    after the first transmission.
     """
 
     def __init__(
@@ -137,10 +145,28 @@ class Network:
             config_path: Path to the YAML configuration file.
             seed: Optional RNG seed for reproducibility.  If None, the RNG
                 is seeded non-deterministically.
+
+        Raises:
+            FileNotFoundError: If ``config_path`` does not exist.
+            ValueError: If the YAML is missing a required section
+                (``simulation``, ``links``, ``channel``, ``traffic``, or
+                ``scenarios``).
         """
         path = Path(config_path)
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Configuration file not found: {path}"
+            )
         with path.open("r", encoding="utf-8") as fh:
             self._cfg = yaml.safe_load(fh)
+
+        # --- Validate required top-level sections ----------------------
+        required = ("simulation", "links", "channel", "traffic", "scenarios")
+        missing = [s for s in required if s not in self._cfg]
+        if missing:
+            raise ValueError(
+                f"Configuration missing required section(s): {missing}"
+            )
 
         self._rng = np.random.default_rng(seed)
 
@@ -154,6 +180,10 @@ class Network:
         self._traffic = TrafficGenerator(self._cfg["traffic"], self._rng)
         self._scenarios = ScenarioRegistry(self._cfg["scenarios"])
 
+        # Per-link FIFO transmission queue (deque[Block]).
+        self._link_queues: dict[str, deque[Block]] = {
+            lid: deque() for lid in self._channels.link_ids
+        }
         # Per-link in-flight block (one at a time per link, §10.2).
         self._in_flight: dict[str, Optional[_InFlight]] = {
             lid: None for lid in self._channels.link_ids
@@ -217,17 +247,33 @@ class Network:
     def reset(self) -> None:
         """Reset the simulation to t=0 for a fresh episode.
 
-        Clears queues, in-flight blocks, and the backlog.  Base link
-        parameters and the RNG state are preserved.
+        Clears queue bytes/depth (via :meth:`ChannelManager.reset`), the
+        per-link ``deque`` queues, in-flight blocks, and the backlog.  Base
+        link parameters and the RNG state are preserved.
         """
         self._t = 0.0
         self._backlog.clear()
+        self._channels.reset()
         for lid in self._channels.link_ids:
+            self._link_queues[lid].clear()
             self._in_flight[lid] = None
-            # Reset queue occupancy via the channel manager.
-            while self._channels.get_queue_depth(lid) > 0:
-                self._channels.dequeue(lid, 0)
         logger.debug("Network reset to t=0")
+
+    def _promote_if_idle(self, link_id: str) -> None:
+        """Promote the head of ``link_id``'s queue to in-flight if idle.
+
+        Called after a successful enqueue and after an in-flight block
+        finishes, so that queued blocks are never stranded once the link
+        becomes idle.
+        """
+        if self._in_flight[link_id] is not None:
+            return
+        q = self._link_queues[link_id]
+        if q:
+            blk = q.popleft()
+            self._in_flight[link_id] = _InFlight(
+                block=blk, remaining_bytes=float(blk.size_bytes)
+            )
 
     def step(self, controller: Controller) -> SimulationState:
         """Advance the simulation by one timestep.
@@ -237,7 +283,8 @@ class Network:
         2. Update channel states (degradation + noise + scenario effects).
         3. Expire blocks in the backlog whose deadline has passed.
         4. Route backlog blocks via ``controller.decide()``; enqueue or HOLD.
-        5. Service in-flight blocks using the byte budget.
+        5. Service in-flight blocks using the byte budget; promote the next
+           queued block when transmission completes.
         6. Return the per-step :class:`SimulationState`.
 
         Args:
@@ -309,11 +356,10 @@ class Network:
             if not self._channels.enqueue(decision, blk.size_bytes):
                 dropped.append(blk)
                 continue
-            # Enqueued successfully — start serialisation if the link is idle.
-            if self._in_flight[decision] is None:
-                self._in_flight[decision] = _InFlight(
-                    block=blk, remaining_bytes=float(blk.size_bytes)
-                )
+            # Enqueued successfully — store the Block in the link's queue and
+            # promote it to in-flight if the link is idle.
+            self._link_queues[decision].append(blk)
+            self._promote_if_idle(decision)
             # Block leaves the backlog (it is now queued or in-flight).
         self._backlog = remaining
 
@@ -335,8 +381,11 @@ class Network:
                     dropped.append(inflight.block)
                 else:
                     delivered.append(inflight.block)
+                # Update ChannelManager queue statistics.
                 self._channels.dequeue(lid, inflight.block.size_bytes)
                 self._in_flight[lid] = None
+                # Automatically start the next queued block, if any.
+                self._promote_if_idle(lid)
 
         # 6. Advance time.
         self._t = t_end

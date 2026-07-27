@@ -8,7 +8,6 @@ Instead of learning black-box policies, the system evolves compact symbolic deci
 - Which communication link should carry each data block.
 - The transmission priority of queued blocks.
 - Whether a block should be transmitted immediately or deferred (HOLD).
-
 ## Features
 
 - Three-link underwater communication model

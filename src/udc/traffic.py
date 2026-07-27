@@ -13,7 +13,8 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-import numpy as np
+# pyrefly: ignore [missing-import]
+import numpy as np  
 
 from .contract import Block, BlockType, Priority
 
@@ -58,7 +59,14 @@ class TrafficGenerator:
 
         # Traffic mix — normalised fractions for the categorical draw.
         mix_raw = traffic_cfg["mix"]
+        if not mix_raw:
+            raise ValueError("Traffic mix cannot be empty.")
         total = sum(mix_raw.values())
+        if not np.isclose(total, 1.0):
+            logger.warning(
+                "Traffic mix sums to %.3f instead of 1.0; normalising.",
+                    total,
+            )
         self._types: list[BlockType] = []
         self._probs: list[float] = []
         for name, frac in mix_raw.items():
@@ -96,7 +104,7 @@ class TrafficGenerator:
         if self._ttl_min < 0:
             raise ValueError(
                 f"TTL minimum must be >= 0, got {self._ttl_min}"
-    )
+            )
 
         self._counter = 0
         logger.debug(
@@ -121,6 +129,10 @@ class TrafficGenerator:
         Returns:
             Sorted list of arrival times in ``[t_start, t_end)``.
         """
+        if t_end < t_start:
+            raise ValueError(
+                "t_end must be greater than or equal to t_start."
+            )   
         arrivals: list[float] = []
         t = t_start
         while True:
@@ -144,6 +156,10 @@ class TrafficGenerator:
         Returns:
             An immutable :class:`Block` instance.
         """
+        if arrival_time < 0:
+            raise ValueError(
+                "arrival_time cannot be negative."
+            )   
         # --- block type (categorical draw from mix) -------------------
         btype = self._types[
             int(self._rng.choice(len(self._types), p=self._probs))
@@ -170,6 +186,13 @@ class TrafficGenerator:
         block_id = f"B{self._counter:06d}"
 
         deadline = arrival_time + ttl
+
+        logger.debug(
+            "Generated %s (%s, %d bytes)",
+            block_id,
+            btype.value,
+            size_bytes,
+        )   
         return Block(
             block_id=block_id,
             block_type=btype,

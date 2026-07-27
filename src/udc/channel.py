@@ -14,7 +14,8 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-import numpy as np
+# pyrefly: ignore [missing-import]
+import numpy as np  
 
 from .contract import LinkState
 

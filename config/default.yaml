@@ -219,11 +219,11 @@ channel:
 # TTL is drawn from a truncated normal (§2.2: ttl_s {mean, std, min}).
 # ---------------------------------------------------------------------------
 traffic:
-  arrival_rate_per_s: 20       # §2.2 | Poisson lambda | 20 blocks/s.
+  arrival_rate_per_s: 30       # §2.2 | Poisson lambda | Calibrated for G1 (was 20).
                                #   Units: blocks/s. Matters: this is the ONLY
                                #   parameter that may be adjusted if G1
                                #   calibration fails (§10.4). Offered load
-                               #   = lambda * E[size] * 8 ~= 177 Mbps (§2.3).
+                               #   = lambda * E[size] * 8 ~= 265 Mbps (§2.3).
 
   mix:                         # §2.2 | Traffic mix fractions. Must sum to 1.
     SENSOR: 0.60               # §2.2 | 60% — bulk of traffic.

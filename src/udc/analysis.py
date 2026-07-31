@@ -218,3 +218,65 @@ def run_gp_vs_heuristic(
         f"Figures -> {out_dir}/figures/box_*.png"
     )
     return per_cell
+
+
+# ---------------------------------------------------------------------------
+# CLI entry point
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="UDC-GP Analysis Pipeline (Student C §9.2/§9.3)"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["sample", "gp_vs_heuristic"],
+        default="sample",
+        help=(
+            "sample: run convergence + descriptive analysis on sample data "
+            "(default). "
+            "gp_vs_heuristic: run §9.3 statistical pipeline on real per-seed "
+            "results from evolve.py (requires --input)."
+        ),
+    )
+    parser.add_argument(
+        "--input",
+        default="results/logs/sample_experiment.json",
+        help=(
+            "Input file path. For 'sample' mode: per-generation JSON log. "
+            "For 'gp_vs_heuristic' mode: per_seed_results.json from evolve.py "
+            "(see DATA_FORMAT.md)."
+        ),
+    )
+    parser.add_argument(
+        "--out-dir",
+        default="results",
+        help="Output directory for figures and statistics (default: results/).",
+    )
+    args = parser.parse_args()
+
+    if args.mode == "sample":
+        run_full_analysis(input_path=args.input, out_dir=args.out_dir)
+
+    elif args.mode == "gp_vs_heuristic":
+        import json as _json
+
+        print(f"Loading per-seed results from {args.input} ...")
+        with open(args.input, "r", encoding="utf-8") as _f:
+            _data = _json.load(_f)
+
+        _scenarios = list(
+            dict.fromkeys(k.split("|")[0] for k in _data["gp"])
+        )
+        _objectives = ["weighted_pdr", "penalised_latency", "critical_pdr"]
+
+        run_gp_vs_heuristic(
+            gp_by_seed=_data["gp"],
+            heuristic_by_seed=_data["heuristic"],
+            scenarios=_scenarios,
+            objectives=_objectives,
+            out_dir=args.out_dir,
+        )
+

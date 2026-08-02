@@ -346,9 +346,15 @@ class Network:
         q = self._link_queues[link_id]
         if q:
             entry = q.pop(0)  # index 0 == lowest score == highest priority
+
+            # Queue normally stores scored entries, but allow direct Block insertion
+            # for testing/manual injection.
+            block = entry.block if hasattr(entry, "block") else entry
+
             self._in_flight[link_id] = _InFlight(
-                block=entry.block, remaining_bytes=float(entry.block.size_bytes)
-            )
+                block=block,
+                remaining_bytes=float(block.size_bytes)
+    )
 
     def step(self, controller: Controller) -> SimulationState:
         """Advance the simulation by one timestep.

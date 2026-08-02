@@ -1,0 +1,25 @@
+{
+  "fitness_convergence": {
+    "converged_at": null,
+    "final_fitness": 0.7227,
+    "best_fitness": 0.7227
+  },
+  "latency_ci95": {
+    "mean": 93.50460000000001,
+    "lower": 89.0013277239483,
+    "upper": 98.00787227605173,
+    "n": 50
+  },
+  "throughput_ci95": {
+    "mean": 54.868,
+    "lower": 52.51417284304901,
+    "upper": 57.221827156950994,
+    "n": 50
+  },
+  "pdr_ci95": {
+    "mean": 0.6938120000000001,
+    "lower": 0.6607247912535615,
+    "upper": 0.7268992087464387,
+    "n": 50
+  }
+}

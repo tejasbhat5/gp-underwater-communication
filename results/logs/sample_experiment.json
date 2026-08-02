@@ -1,0 +1,352 @@
+[
+  {
+    "generation": 0,
+    "fitness": 0.3027,
+    "latency": 123.47,
+    "throughput": 41.58,
+    "pdr": 0.4902
+  },
+  {
+    "generation": 1,
+    "fitness": 0.3126,
+    "latency": 118.39,
+    "throughput": 41.51,
+    "pdr": 0.5195
+  },
+  {
+    "generation": 2,
+    "fitness": 0.3145,
+    "latency": 113.08,
+    "throughput": 43.21,
+    "pdr": 0.5133
+  },
+  {
+    "generation": 3,
+    "fitness": 0.3297,
+    "latency": 111.72,
+    "throughput": 41.47,
+    "pdr": 0.5329
+  },
+  {
+    "generation": 4,
+    "fitness": 0.3343,
+    "latency": 120.05,
+    "throughput": 44.81,
+    "pdr": 0.5132
+  },
+  {
+    "generation": 5,
+    "fitness": 0.3348,
+    "latency": 114.91,
+    "throughput": 45.63,
+    "pdr": 0.5352
+  },
+  {
+    "generation": 6,
+    "fitness": 0.3391,
+    "latency": 112.62,
+    "throughput": 40.77,
+    "pdr": 0.5369
+  },
+  {
+    "generation": 7,
+    "fitness": 0.3479,
+    "latency": 112.26,
+    "throughput": 42.6,
+    "pdr": 0.5452
+  },
+  {
+    "generation": 8,
+    "fitness": 0.3523,
+    "latency": 110.8,
+    "throughput": 43.54,
+    "pdr": 0.5449
+  },
+  {
+    "generation": 9,
+    "fitness": 0.369,
+    "latency": 110.66,
+    "throughput": 46.25,
+    "pdr": 0.5594
+  },
+  {
+    "generation": 10,
+    "fitness": 0.3889,
+    "latency": 112.6,
+    "throughput": 43.73,
+    "pdr": 0.5733
+  },
+  {
+    "generation": 11,
+    "fitness": 0.4033,
+    "latency": 110.01,
+    "throughput": 49.22,
+    "pdr": 0.5849
+  },
+  {
+    "generation": 12,
+    "fitness": 0.4199,
+    "latency": 108.5,
+    "throughput": 46.02,
+    "pdr": 0.5995
+  },
+  {
+    "generation": 13,
+    "fitness": 0.4376,
+    "latency": 109.16,
+    "throughput": 47.83,
+    "pdr": 0.6076
+  },
+  {
+    "generation": 14,
+    "fitness": 0.4382,
+    "latency": 102.03,
+    "throughput": 50.18,
+    "pdr": 0.6086
+  },
+  {
+    "generation": 15,
+    "fitness": 0.4417,
+    "latency": 103.99,
+    "throughput": 50.22,
+    "pdr": 0.627
+  },
+  {
+    "generation": 16,
+    "fitness": 0.4492,
+    "latency": 101.79,
+    "throughput": 49.65,
+    "pdr": 0.6391
+  },
+  {
+    "generation": 17,
+    "fitness": 0.4596,
+    "latency": 100.23,
+    "throughput": 50.14,
+    "pdr": 0.6172
+  },
+  {
+    "generation": 18,
+    "fitness": 0.4605,
+    "latency": 102.23,
+    "throughput": 53.7,
+    "pdr": 0.6477
+  },
+  {
+    "generation": 19,
+    "fitness": 0.4684,
+    "latency": 95.8,
+    "throughput": 51.41,
+    "pdr": 0.6713
+  },
+  {
+    "generation": 20,
+    "fitness": 0.4838,
+    "latency": 98.4,
+    "throughput": 54.16,
+    "pdr": 0.6493
+  },
+  {
+    "generation": 21,
+    "fitness": 0.494,
+    "latency": 101.42,
+    "throughput": 53.07,
+    "pdr": 0.6664
+  },
+  {
+    "generation": 22,
+    "fitness": 0.4994,
+    "latency": 96.28,
+    "throughput": 55.94,
+    "pdr": 0.6562
+  },
+  {
+    "generation": 23,
+    "fitness": 0.5151,
+    "latency": 97.9,
+    "throughput": 56.12,
+    "pdr": 0.6936
+  },
+  {
+    "generation": 24,
+    "fitness": 0.5313,
+    "latency": 93.79,
+    "throughput": 54.77,
+    "pdr": 0.689
+  },
+  {
+    "generation": 25,
+    "fitness": 0.5324,
+    "latency": 96.2,
+    "throughput": 55.42,
+    "pdr": 0.688
+  },
+  {
+    "generation": 26,
+    "fitness": 0.5425,
+    "latency": 91.25,
+    "throughput": 54.74,
+    "pdr": 0.7018
+  },
+  {
+    "generation": 27,
+    "fitness": 0.5533,
+    "latency": 91.53,
+    "throughput": 56.87,
+    "pdr": 0.7143
+  },
+  {
+    "generation": 28,
+    "fitness": 0.5538,
+    "latency": 86.5,
+    "throughput": 54.86,
+    "pdr": 0.7274
+  },
+  {
+    "generation": 29,
+    "fitness": 0.571,
+    "latency": 91.08,
+    "throughput": 59.18,
+    "pdr": 0.7447
+  },
+  {
+    "generation": 30,
+    "fitness": 0.5762,
+    "latency": 90.42,
+    "throughput": 59.04,
+    "pdr": 0.7233
+  },
+  {
+    "generation": 31,
+    "fitness": 0.5765,
+    "latency": 81.05,
+    "throughput": 60.13,
+    "pdr": 0.738
+  },
+  {
+    "generation": 32,
+    "fitness": 0.5787,
+    "latency": 86.05,
+    "throughput": 58.27,
+    "pdr": 0.7388
+  },
+  {
+    "generation": 33,
+    "fitness": 0.5819,
+    "latency": 83.97,
+    "throughput": 57.81,
+    "pdr": 0.7549
+  },
+  {
+    "generation": 34,
+    "fitness": 0.5961,
+    "latency": 82.15,
+    "throughput": 59.33,
+    "pdr": 0.771
+  },
+  {
+    "generation": 35,
+    "fitness": 0.5966,
+    "latency": 80.37,
+    "throughput": 60.53,
+    "pdr": 0.7675
+  },
+  {
+    "generation": 36,
+    "fitness": 0.5988,
+    "latency": 84.4,
+    "throughput": 61.66,
+    "pdr": 0.7764
+  },
+  {
+    "generation": 37,
+    "fitness": 0.6109,
+    "latency": 82.47,
+    "throughput": 59.32,
+    "pdr": 0.7767
+  },
+  {
+    "generation": 38,
+    "fitness": 0.6138,
+    "latency": 80.39,
+    "throughput": 60.76,
+    "pdr": 0.8122
+  },
+  {
+    "generation": 39,
+    "fitness": 0.6274,
+    "latency": 77.55,
+    "throughput": 61.72,
+    "pdr": 0.831
+  },
+  {
+    "generation": 40,
+    "fitness": 0.6433,
+    "latency": 76.17,
+    "throughput": 62.34,
+    "pdr": 0.8259
+  },
+  {
+    "generation": 41,
+    "fitness": 0.6512,
+    "latency": 75.66,
+    "throughput": 63.53,
+    "pdr": 0.8332
+  },
+  {
+    "generation": 42,
+    "fitness": 0.6524,
+    "latency": 71.79,
+    "throughput": 68.01,
+    "pdr": 0.851
+  },
+  {
+    "generation": 43,
+    "fitness": 0.6585,
+    "latency": 76.29,
+    "throughput": 64.66,
+    "pdr": 0.8616
+  },
+  {
+    "generation": 44,
+    "fitness": 0.6734,
+    "latency": 70.76,
+    "throughput": 64.91,
+    "pdr": 0.8323
+  },
+  {
+    "generation": 45,
+    "fitness": 0.691,
+    "latency": 65.88,
+    "throughput": 68.92,
+    "pdr": 0.8785
+  },
+  {
+    "generation": 46,
+    "fitness": 0.7024,
+    "latency": 66.12,
+    "throughput": 69.81,
+    "pdr": 0.887
+  },
+  {
+    "generation": 47,
+    "fitness": 0.7165,
+    "latency": 68.39,
+    "throughput": 67.47,
+    "pdr": 0.8699
+  },
+  {
+    "generation": 48,
+    "fitness": 0.7206,
+    "latency": 68.94,
+    "throughput": 68.4,
+    "pdr": 0.8718
+  },
+  {
+    "generation": 49,
+    "fitness": 0.7227,
+    "latency": 67.76,
+    "throughput": 68.18,
+    "pdr": 0.892
+  }
+]

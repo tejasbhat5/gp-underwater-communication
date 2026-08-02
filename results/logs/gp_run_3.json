@@ -1,0 +1,282 @@
+[
+  {
+    "generation": 1,
+    "fitness": 0.5033,
+    "latency": 290.26,
+    "throughput": 0.0,
+    "pdr": 0.5301
+  },
+  {
+    "generation": 2,
+    "fitness": 0.5223,
+    "latency": 285.32,
+    "throughput": 0.0,
+    "pdr": 0.5339
+  },
+  {
+    "generation": 3,
+    "fitness": 0.5394,
+    "latency": 280.97,
+    "throughput": 0.0,
+    "pdr": 0.5419
+  },
+  {
+    "generation": 4,
+    "fitness": 0.551,
+    "latency": 275.3,
+    "throughput": 0.0,
+    "pdr": 0.544
+  },
+  {
+    "generation": 5,
+    "fitness": 0.5538,
+    "latency": 272.47,
+    "throughput": 0.0,
+    "pdr": 0.553
+  },
+  {
+    "generation": 6,
+    "fitness": 0.5651,
+    "latency": 270.56,
+    "throughput": 0.0,
+    "pdr": 0.5656
+  },
+  {
+    "generation": 7,
+    "fitness": 0.574,
+    "latency": 265.73,
+    "throughput": 0.0,
+    "pdr": 0.5802
+  },
+  {
+    "generation": 8,
+    "fitness": 0.5825,
+    "latency": 260.43,
+    "throughput": 0.0,
+    "pdr": 0.5874
+  },
+  {
+    "generation": 9,
+    "fitness": 0.5856,
+    "latency": 255.46,
+    "throughput": 0.0,
+    "pdr": 0.5946
+  },
+  {
+    "generation": 10,
+    "fitness": 0.6,
+    "latency": 250.68,
+    "throughput": 0.0,
+    "pdr": 0.599
+  },
+  {
+    "generation": 11,
+    "fitness": 0.6148,
+    "latency": 247.96,
+    "throughput": 0.0,
+    "pdr": 0.6027
+  },
+  {
+    "generation": 12,
+    "fitness": 0.623,
+    "latency": 244.02,
+    "throughput": 0.0,
+    "pdr": 0.6063
+  },
+  {
+    "generation": 13,
+    "fitness": 0.6292,
+    "latency": 239.16,
+    "throughput": 0.0,
+    "pdr": 0.6075
+  },
+  {
+    "generation": 14,
+    "fitness": 0.632,
+    "latency": 237.1,
+    "throughput": 0.0,
+    "pdr": 0.6098
+  },
+  {
+    "generation": 15,
+    "fitness": 0.6358,
+    "latency": 234.91,
+    "throughput": 0.0,
+    "pdr": 0.6146
+  },
+  {
+    "generation": 16,
+    "fitness": 0.644,
+    "latency": 234.59,
+    "throughput": 0.0,
+    "pdr": 0.6266
+  },
+  {
+    "generation": 17,
+    "fitness": 0.6507,
+    "latency": 230.65,
+    "throughput": 0.0,
+    "pdr": 0.64
+  },
+  {
+    "generation": 18,
+    "fitness": 0.6511,
+    "latency": 226.21,
+    "throughput": 0.0,
+    "pdr": 0.648
+  },
+  {
+    "generation": 19,
+    "fitness": 0.6591,
+    "latency": 221.54,
+    "throughput": 0.0,
+    "pdr": 0.6521
+  },
+  {
+    "generation": 20,
+    "fitness": 0.6655,
+    "latency": 217.19,
+    "throughput": 0.0,
+    "pdr": 0.6634
+  },
+  {
+    "generation": 21,
+    "fitness": 0.6742,
+    "latency": 213.67,
+    "throughput": 0.0,
+    "pdr": 0.674
+  },
+  {
+    "generation": 22,
+    "fitness": 0.6885,
+    "latency": 211.37,
+    "throughput": 0.0,
+    "pdr": 0.6776
+  },
+  {
+    "generation": 23,
+    "fitness": 0.6962,
+    "latency": 209.57,
+    "throughput": 0.0,
+    "pdr": 0.6862
+  },
+  {
+    "generation": 24,
+    "fitness": 0.7084,
+    "latency": 206.28,
+    "throughput": 0.0,
+    "pdr": 0.6968
+  },
+  {
+    "generation": 25,
+    "fitness": 0.7224,
+    "latency": 201.89,
+    "throughput": 0.0,
+    "pdr": 0.7034
+  },
+  {
+    "generation": 26,
+    "fitness": 0.7358,
+    "latency": 199.3,
+    "throughput": 0.0,
+    "pdr": 0.7114
+  },
+  {
+    "generation": 27,
+    "fitness": 0.737,
+    "latency": 197.45,
+    "throughput": 0.0,
+    "pdr": 0.7218
+  },
+  {
+    "generation": 28,
+    "fitness": 0.7396,
+    "latency": 196.35,
+    "throughput": 0.0,
+    "pdr": 0.7256
+  },
+  {
+    "generation": 29,
+    "fitness": 0.746,
+    "latency": 194.95,
+    "throughput": 0.0,
+    "pdr": 0.7357
+  },
+  {
+    "generation": 30,
+    "fitness": 0.7499,
+    "latency": 191.09,
+    "throughput": 0.0,
+    "pdr": 0.7404
+  },
+  {
+    "generation": 31,
+    "fitness": 0.7611,
+    "latency": 189.22,
+    "throughput": 0.0,
+    "pdr": 0.7487
+  },
+  {
+    "generation": 32,
+    "fitness": 0.7618,
+    "latency": 185.5,
+    "throughput": 0.0,
+    "pdr": 0.7511
+  },
+  {
+    "generation": 33,
+    "fitness": 0.7627,
+    "latency": 181.85,
+    "throughput": 0.0,
+    "pdr": 0.7515
+  },
+  {
+    "generation": 34,
+    "fitness": 0.7631,
+    "latency": 180.92,
+    "throughput": 0.0,
+    "pdr": 0.7602
+  },
+  {
+    "generation": 35,
+    "fitness": 0.7708,
+    "latency": 180.05,
+    "throughput": 0.0,
+    "pdr": 0.765
+  },
+  {
+    "generation": 36,
+    "fitness": 0.7721,
+    "latency": 176.66,
+    "throughput": 0.0,
+    "pdr": 0.7696
+  },
+  {
+    "generation": 37,
+    "fitness": 0.7752,
+    "latency": 175.37,
+    "throughput": 0.0,
+    "pdr": 0.7755
+  },
+  {
+    "generation": 38,
+    "fitness": 0.7863,
+    "latency": 172.92,
+    "throughput": 0.0,
+    "pdr": 0.7828
+  },
+  {
+    "generation": 39,
+    "fitness": 0.7881,
+    "latency": 171.89,
+    "throughput": 0.0,
+    "pdr": 0.7882
+  },
+  {
+    "generation": 40,
+    "fitness": 0.7984,
+    "latency": 170.02,
+    "throughput": 0.0,
+    "pdr": 0.7964
+  }
+]

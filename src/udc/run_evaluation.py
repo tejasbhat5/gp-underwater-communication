@@ -121,6 +121,7 @@ def run_evaluation(
     seeds_path: str = "results/test_seeds.json",
     out_dir: str = "results",
     scenarios: Optional[List[str]] = None,
+    n_seeds: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Full Student C evaluation pipeline (§9.2 + §9.3 setup).
 
@@ -128,10 +129,16 @@ def run_evaluation(
     -----
     1. Load campaign results from evolve.py.
     2. Pool and select the best GP tree (§9.2 ideal-point).
-    3. Load the 20 locked test seeds.
+    3. Load the test seeds (all 20, or first n_seeds if specified).
     4. For each scenario × seed: run GP controller AND heuristic.
     5. Write per_seed_results.json (consumed by run_gp_vs_heuristic).
     6. Optionally write per-run convergence logs.
+
+    Parameters
+    ----------
+    n_seeds : int, optional
+        Use only the first n_seeds test seeds. Default: use all seeds.
+        Set to a small number (e.g. 5) for fast smoke-test runs.
 
     Returns
     -------
@@ -166,9 +173,12 @@ def run_evaluation(
     heuristic     = StaticPriorityHeuristic()
     runner        = EpisodeRunner()
 
-    # ---- 4. Load test seeds ------------------------------------------------
+    # ---- 3. Load test seeds ------------------------------------------------
     with open(seeds_path, "r", encoding="utf-8") as f:
         seeds: List[int] = json.load(f)
+    if n_seeds is not None:
+        seeds = seeds[:n_seeds]
+        print(f"  Quick mode: using first {n_seeds} of {n_seeds + (len(seeds) - n_seeds)} seeds.")
     print(f"  Evaluating on {len(seeds)} test seeds × {len(scenarios)} scenarios ...")
 
     # ---- 5. Run all episodes ------------------------------------------------
@@ -256,7 +266,16 @@ if __name__ == "__main__":
     parser.add_argument(
         "--out-dir",
         default="results",
-        help="Output directory (default: results/)",
+        help="Output directory (default: results/).",
+    )
+    parser.add_argument(
+        "--n-seeds",
+        type=int,
+        default=None,
+        help=(
+            "Use only the first N test seeds (default: all 20). "
+            "Set e.g. --n-seeds 5 for a fast smoke-test run."
+        ),
     )
     args = parser.parse_args()
 
@@ -264,6 +283,7 @@ if __name__ == "__main__":
         campaign_path=args.campaign,
         seeds_path=args.seeds,
         out_dir=args.out_dir,
+        n_seeds=args.n_seeds,
     )
     print(f"\nDone. {len(result['seeds'])} seeds evaluated.")
     print("Next: python -m src.udc.analysis --mode gp_vs_heuristic")

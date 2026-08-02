@@ -322,16 +322,18 @@ scenarios:
                                #   problem is specifically acoustic jamming.
     fiber_severed: false        # §8 | Fibre available.
     jamming_active: true        # §8 | Acoustic jamming active.
-    I_jam_db: 40                # §8 | Fixed jamming intensity for this
-                               #   scenario | 40 dB. This scenario-level value
-                               #   OVERRIDES the random sampling range defined
-                               #   by channel.jamming.I_jam_db_min and
-                               #   I_jam_db_max. The implementation should
-                               #   verify whether the min/max values are used
-                               #   elsewhere before removing them.
-                               #   snr_jam = max(0, 15 - 40) = 0 dB.
-                               #   loss_jam = min(1, 0.08 + 0.4*40/60) ~= 0.347.
-                               #   Units: dB.
+    i_jam_db: 40                # §8 | Fixed jamming intensity for this
+                                #   scenario | 40 dB. This scenario-level value
+                                #   OVERRIDES the random sampling range defined
+                                #   by channel.jamming.I_jam_db_min and
+                                #   I_jam_db_max. The implementation should
+                                #   verify whether the min/max values are used
+                                #   elsewhere before removing them.
+                                #   snr_jam = max(0, 15 - 40) = 0 dB.
+                                #   loss_jam = min(1, 0.08 + 0.4*40/60) ~= 0.347.
+                                #   Units: dB.  Key name is lowercase
+                                #   `i_jam_db` to match Scenario.i_jam_db and
+                                #   ChannelManager.update(i_jam_db=...).
     acoustic_snr_degradation: 0.0  # §8 | No acoustic-specific SNR hit beyond
                                #   jamming.
 

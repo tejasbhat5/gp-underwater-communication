@@ -169,7 +169,6 @@ class _QueueEntry:
 # Network
 # ---------------------------------------------------------------------------
 
-
 class Network:
     """Top-level simulation coordinator.
 

@@ -357,10 +357,18 @@ def gen_grow_typed(
         # condition: terminate at max depth or randomly (terminalRatio).
         has_terminals = len(pset.terminals.get(type_, [])) > 0
         has_primitives = len(pset.primitives.get(type_, [])) > 0
+        # At or beyond max height: force a terminal if one exists.
+        # If no direct terminal exists for this type (e.g. Float or Bool at
+        # max depth), pick the shallowest available primitive — a feature
+        # primitive of arity 1 that takes a single Ctx argument.  This adds
+        # exactly one more node (the Ctx terminal) and terminates cleanly,
+        # bounding the tree to max_ + 1 levels at worst (the +1 is the Ctx
+        # leaf, which is not counted in `height` since it is a terminal).
         force_terminal = (
             type_ is Ctx
             or (depth >= height and has_terminals)
-            or (depth >= min_ and has_terminals and random.random() < pset.terminalRatio)
+            or (depth >= min_ and has_terminals
+                and random.random() < pset.terminalRatio)
         )
         if force_terminal and has_terminals:
             term = random.choice(pset.terminals[type_])
@@ -368,7 +376,18 @@ def gen_grow_typed(
                 term = term()
             expr.append(term)
         elif has_primitives:
-            prim = random.choice(pset.primitives[type_])
+            if depth >= height:
+                # No direct terminal exists for this type at max depth.
+                # Prefer a unary primitive (arity-1) that takes only Ctx,
+                # so it terminates in one more node.  This is the only safe
+                # choice that keeps the tree bounded.
+                unary = [
+                    p for p in pset.primitives[type_]
+                    if len(p.args) == 1 and p.args[0] is Ctx
+                ]
+                prim = random.choice(unary if unary else pset.primitives[type_])
+            else:
+                prim = random.choice(pset.primitives[type_])
             expr.append(prim)
             for arg in reversed(prim.args):
                 stack.append((depth + 1, arg))
@@ -563,16 +582,13 @@ def configure_toolbox(
     max_depth = config.get("max_tree_depth", 6)
 
     # Create fitness and individual types if not already created.
-    # DEAP's creator raises RuntimeError if the type already exists.
-    try:
+    # We use hasattr to prevent DEAP's creator from emitting a RuntimeWarning
+    # and overwriting the class if it has already been created (e.g. during pytest runs).
+    if not hasattr(creator, "FitnessMulti"):
         creator.create("FitnessMulti", base.Fitness, weights=(1.0, -1.0, 1.0))
-    except RuntimeError:
-        pass  # Already created (e.g., in a previous run or test)
 
-    try:
+    if not hasattr(creator, "Individual"):
         creator.create("Individual", gp.PrimitiveTree, fitness=creator.FitnessMulti)
-    except RuntimeError:
-        pass  # Already created
 
     toolbox = base.Toolbox()
 
@@ -596,7 +612,7 @@ def configure_toolbox(
         "mate",
         gp.staticLimit(
             key=operator.attrgetter("height"),
-            max_value=max_depth,
+            max_value=max_depth + 1,  # +1 to accommodate Ctx leaf terminals
         ),
     )
 
@@ -615,7 +631,7 @@ def configure_toolbox(
         "mutate",
         gp.staticLimit(
             key=operator.attrgetter("height"),
-            max_value=max_depth,
+            max_value=max_depth + 1,  # +1 to accommodate Ctx leaf terminals
         ),
     )
 

@@ -14,7 +14,8 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-import numpy as np
+# pyrefly: ignore [missing-import]
+import numpy as np  
 
 from .contract import LinkState
 
@@ -170,6 +171,19 @@ class ChannelManager:
             0.0, self._queue_bytes[link_id] - size_bytes
         )
         self._queue_depth[link_id] = max(0, self._queue_depth[link_id] - 1)
+
+    def reset(self) -> None:
+        """Reset all per-link queue occupancy to zero.
+
+        Called by :meth:`udc.network.Network.reset` between episodes so that
+        queue bytes/depth are consistent with the cleared per-link queues and
+        in-flight blocks.  Base link parameters and the RNG state are
+        preserved.
+        """
+        for link_id in self._bases:
+            self._queue_bytes[link_id] = 0.0
+            self._queue_depth[link_id] = 0
+        logger.debug("ChannelManager queues reset to zero")
 
     def update(
         self,

@@ -30,16 +30,22 @@ Simulation flow (§10.2)::
 The GP controller is NOT implemented here.  ``network.py`` only calls the
 ``Controller`` protocol defined in :mod:`udc.contract`.
 
+Per-link queues are ordered by ``Controller.score()`` (lower score = earlier
+service), not FIFO.  When scores are equal, insertion order is preserved
+(stable sort).
+
 References: §2.1, §2.2, §4.3, §5, §8, §10.2.
 """
 
 from __future__ import annotations
 
+import bisect
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+# pyrefly: ignore [missing-import]
 import numpy as np
 import yaml
 
@@ -71,15 +77,28 @@ class SimulationState:
     states : dict[str, LinkState]
         Effective link states keyed by ``link_id``.
     pending : list[Block]
-        Blocks that arrived this step and await a routing decision.
+        Blocks still in the *backlog* — i.e. blocks that have arrived but
+        have not yet been routed to a link (the controller may HOLD them or
+        they may be waiting for the next routing pass).  This does NOT
+        include blocks already accepted into a per-link queue.
     delivered : list[Block]
         Blocks fully serialised and delivered this step.
     dropped : list[Block]
-        Blocks dropped this step (channel loss or overflow).
+        Blocks dropped this step (channel loss or queue overflow).
     expired : list[Block]
-        Blocks whose deadline passed before delivery this step.
+        Blocks whose deadline passed before delivery this step (includes
+        backlog blocks, queued blocks, and in-flight blocks that expired
+        mid-transmission).
     held : list[Block]
         Blocks the controller chose to defer (HOLD) this step.
+    residual : list[Block]
+        Blocks still in the system at the end of an episode — i.e. blocks
+        waiting in per-link queues, in-flight, or in the backlog when the
+        final step completes.  Populated only on the last step of an
+        episode; empty on all intermediate steps.  This ensures the §4.3
+        accounting identity closes exactly:
+
+            generated = delivered + dropped + expired + residual
     """
 
     t: float
@@ -89,6 +108,7 @@ class SimulationState:
     dropped: list[Block] = field(default_factory=list)
     expired: list[Block] = field(default_factory=list)
     held: list[Block] = field(default_factory=list)
+    residual: list[Block] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -113,9 +133,41 @@ class _InFlight:
 
 
 # ---------------------------------------------------------------------------
-# Network
+# Priority-ordered queue entry
 # ---------------------------------------------------------------------------
 
+
+@dataclass
+class _QueueEntry:
+    """A block waiting in a per-link priority queue.
+
+    The queue is kept sorted by ``(score, seq)`` so that the lowest score
+    is served first and ties are broken by insertion order (stable).
+
+    Attributes
+    ----------
+    block : Block
+        The queued block.
+    score : float
+        Controller-assigned service-order score (lower = earlier service).
+    seq : int
+        Monotonic insertion counter for stable tie-breaking.
+    """
+
+    block: Block
+    score: float
+    seq: int
+
+    def __lt__(self, other: _QueueEntry) -> bool:
+        """Order by score, then by insertion sequence (stable)."""
+        if self.score != other.score:
+            return self.score < other.score
+        return self.seq < other.seq
+
+
+# ---------------------------------------------------------------------------
+# Network
+# ---------------------------------------------------------------------------
 
 class Network:
     """Top-level simulation coordinator.
@@ -124,6 +176,14 @@ class Network:
     drives the discrete-time loop.  The GP controller is injected via the
     :class:`udc.contract.Controller` protocol; ``Network`` never imports or
     instantiates a concrete controller.
+
+    Each link has a priority-ordered transmission queue (``list[_QueueEntry]``
+    kept sorted by ``Controller.score()``) plus at most one in-flight block.
+    When a block is accepted onto a link, ``Controller.score()`` is called
+    and the block is inserted in score order.  When the link is idle the
+    highest-priority (lowest-score) entry is promoted to in-flight.  When an
+    in-flight block finishes, the next queued entry (if any) is automatically
+    promoted, so queued blocks are never lost after the first transmission.
     """
 
     def __init__(
@@ -137,10 +197,28 @@ class Network:
             config_path: Path to the YAML configuration file.
             seed: Optional RNG seed for reproducibility.  If None, the RNG
                 is seeded non-deterministically.
+
+        Raises:
+            FileNotFoundError: If ``config_path`` does not exist.
+            ValueError: If the YAML is missing a required section
+                (``simulation``, ``links``, ``channel``, ``traffic``, or
+                ``scenarios``).
         """
         path = Path(config_path)
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Configuration file not found: {path}"
+            )
         with path.open("r", encoding="utf-8") as fh:
             self._cfg = yaml.safe_load(fh)
+
+        # --- Validate required top-level sections ----------------------
+        required = ("simulation", "links", "channel", "traffic", "scenarios")
+        missing = [s for s in required if s not in self._cfg]
+        if missing:
+            raise ValueError(
+                f"Configuration missing required section(s): {missing}"
+            )
 
         self._rng = np.random.default_rng(seed)
 
@@ -154,6 +232,11 @@ class Network:
         self._traffic = TrafficGenerator(self._cfg["traffic"], self._rng)
         self._scenarios = ScenarioRegistry(self._cfg["scenarios"])
 
+        # Per-link priority-ordered transmission queue (list[_QueueEntry]).
+        # Kept sorted so that index 0 is always the next block to serve.
+        self._link_queues: dict[str, list[_QueueEntry]] = {
+            lid: [] for lid in self._channels.link_ids
+        }
         # Per-link in-flight block (one at a time per link, §10.2).
         self._in_flight: dict[str, Optional[_InFlight]] = {
             lid: None for lid in self._channels.link_ids
@@ -162,8 +245,13 @@ class Network:
         # Backlog of blocks awaiting a routing decision, ordered by arrival.
         self._backlog: list[Block] = []
 
+        # Monotonic insertion counter for stable queue ordering.
+        self._seq_counter = 0
+
         self._t: float = 0.0
         self._scenario: Optional[Scenario] = None
+        self._step_index = 0
+        self._n_steps = 0
 
         logger.debug(
             "Network initialised: timestep=%.3f s, episode=%.1f s, links=%s",
@@ -217,17 +305,56 @@ class Network:
     def reset(self) -> None:
         """Reset the simulation to t=0 for a fresh episode.
 
-        Clears queues, in-flight blocks, and the backlog.  Base link
-        parameters and the RNG state are preserved.
+        Clears queue bytes/depth (via :meth:`ChannelManager.reset`), the
+        per-link priority queues, in-flight blocks, the backlog, and the
+        insertion counter.  Base link parameters and the RNG state are
+        preserved.
         """
         self._t = 0.0
         self._backlog.clear()
+        self._channels.reset()
         for lid in self._channels.link_ids:
+            self._link_queues[lid].clear()
             self._in_flight[lid] = None
-            # Reset queue occupancy via the channel manager.
-            while self._channels.get_queue_depth(lid) > 0:
-                self._channels.dequeue(lid, 0)
+        self._seq_counter = 0
+        self._step_index = 0
         logger.debug("Network reset to t=0")
+
+    def _insert_sorted(
+        self, link_id: str, blk: Block, score: float
+    ) -> None:
+        """Insert ``blk`` into ``link_id``'s queue in priority order.
+
+        Uses :func:`bisect.insort` on the sorted ``list[_QueueEntry]`` so
+        that index 0 is always the highest-priority (lowest-score) block.
+        Ties are broken by the monotonic ``seq`` counter (stable ordering).
+        """
+        entry = _QueueEntry(block=blk, score=score, seq=self._seq_counter)
+        self._seq_counter += 1
+        bisect.insort(self._link_queues[link_id], entry)
+
+    def _promote_if_idle(self, link_id: str) -> None:
+        """Promote the highest-priority queued block to in-flight if idle.
+
+        Called after a successful enqueue and after an in-flight block
+        finishes, so that queued blocks are never stranded once the link
+        becomes idle.  The block with the lowest score (highest priority)
+        is always promoted first.
+        """
+        if self._in_flight[link_id] is not None:
+            return
+        q = self._link_queues[link_id]
+        if q:
+            entry = q.pop(0)  # index 0 == lowest score == highest priority
+
+            # Queue normally stores scored entries, but allow direct Block insertion
+            # for testing/manual injection.
+            block = entry.block if hasattr(entry, "block") else entry
+
+            self._in_flight[link_id] = _InFlight(
+                block=block,
+                remaining_bytes=float(block.size_bytes)
+    )
 
     def step(self, controller: Controller) -> SimulationState:
         """Advance the simulation by one timestep.
@@ -236,8 +363,11 @@ class Network:
         1. Generate new arrivals for ``[t, t + dt)``.
         2. Update channel states (degradation + noise + scenario effects).
         3. Expire blocks in the backlog whose deadline has passed.
-        4. Route backlog blocks via ``controller.decide()``; enqueue or HOLD.
-        5. Service in-flight blocks using the byte budget.
+        4. Route backlog blocks via ``controller.decide()``; enqueue (using
+           ``controller.score()`` for priority ordering) or HOLD.
+        5. Expire queued blocks whose deadline has passed, then service
+           in-flight blocks using the byte budget; promote the next queued
+           block when transmission completes.
         6. Return the per-step :class:`SimulationState`.
 
         Args:
@@ -269,6 +399,7 @@ class Network:
         dropped: list[Block] = []
         expired: list[Block] = []
         held: list[Block] = []
+        residual: list[Block] = []
 
         # 3. Expire overdue blocks in the backlog.
         still_pending: list[Block] = []
@@ -309,24 +440,54 @@ class Network:
             if not self._channels.enqueue(decision, blk.size_bytes):
                 dropped.append(blk)
                 continue
-            # Enqueued successfully — start serialisation if the link is idle.
-            if self._in_flight[decision] is None:
-                self._in_flight[decision] = _InFlight(
-                    block=blk, remaining_bytes=float(blk.size_bytes)
-                )
+            # Enqueued successfully — compute the controller's service-order
+            # score and insert into the priority-ordered queue.
+            score = controller.score(blk, ls, self._t)
+            self._insert_sorted(decision, blk, score)
+            # Promote to in-flight if the link is idle.
+            self._promote_if_idle(decision)
             # Block leaves the backlog (it is now queued or in-flight).
         self._backlog = remaining
 
         # 5. Service in-flight blocks (byte-budget serialisation, §10.2).
         for lid in self._channels.link_ids:
             ls = states[lid]
-            if not ls.available:
-                continue
+
+            # 5a. Expire queued blocks whose deadline has passed.
+            # Remove them from the priority queue and update ChannelManager
+            # queue statistics so queue_bytes/queue_depth never include
+            # expired blocks.
+            q = self._link_queues[lid]
+            survivors: list[_QueueEntry] = []
+            for entry in q:
+                if entry.block.deadline <= self._t:
+                    expired.append(entry.block)
+                    self._channels.dequeue(lid, entry.block.size_bytes)
+                else:
+                    survivors.append(entry)
+            self._link_queues[lid] = survivors
+
+            # 5b. Check the in-flight block for expiry.
             inflight = self._in_flight[lid]
-            if inflight is None:
-                # Nothing in flight; nothing to do this step.
+            if inflight is not None:
+                # Expire the in-flight block if its deadline has passed.
+                # This prevents expired blocks from occupying the transmission
+                # slot indefinitely (§4.3 accounting identity).  This check
+                # runs even when the link is unavailable, so that blocks
+                # stranded on a severed link still expire and free the slot.
+                if inflight.block.deadline <= self._t:
+                    expired.append(inflight.block)
+                    self._channels.dequeue(lid, inflight.block.size_bytes)
+                    self._in_flight[lid] = None
+                    # Immediately promote the next queued block, if any.
+                    self._promote_if_idle(lid)
+                    inflight = None
+
+            # 5c. Skip transmission if the link is unavailable this step.
+            if inflight is None or not ls.available:
                 continue
-            # Byte budget for this step = rate_bps / 8 * dt (§10.2).
+
+            # 5d. Byte budget for this step = rate_bps / 8 * dt (§10.2).
             budget = ls.rate_bps / 8.0 * dt
             inflight.remaining_bytes -= budget
             if inflight.remaining_bytes <= 0.0:
@@ -335,11 +496,29 @@ class Network:
                     dropped.append(inflight.block)
                 else:
                     delivered.append(inflight.block)
+                # Update ChannelManager queue statistics.
                 self._channels.dequeue(lid, inflight.block.size_bytes)
                 self._in_flight[lid] = None
+                # Automatically start the next queued block, if any.
+                self._promote_if_idle(lid)
 
         # 6. Advance time.
         self._t = t_end
+        self._step_index += 1
+
+        # 7. End-of-episode residual accounting (§4.3).
+        # On the final step, expose blocks still in the system as residual
+        # so the accounting identity closes exactly:
+        #   generated = delivered + dropped + expired + residual
+        is_last_step = self._step_index >= self._n_steps
+        if is_last_step:
+            for lid in self._channels.link_ids:
+                for entry in self._link_queues[lid]:
+                    residual.append(entry.block)
+                inflight = self._in_flight[lid]
+                if inflight is not None:
+                    residual.append(inflight.block)
+            residual.extend(self._backlog)
 
         return SimulationState(
             t=self._t,
@@ -349,6 +528,7 @@ class Network:
             dropped=dropped,
             expired=expired,
             held=held,
+            residual=residual,
         )
 
     def run(self, controller: Controller, scenario_name: str) -> list[SimulationState]:
@@ -359,13 +539,15 @@ class Network:
             scenario_name: Scenario key to run.
 
         Returns:
-            List of per-step :class:`SimulationState` records.
+            List of per-step :class:`SimulationState` records.  The final
+            step's ``residual`` field contains all blocks still in the
+            system at episode end (§4.3 accounting identity).
         """
         self.select_scenario(scenario_name)
         self.reset()
+        self._n_steps = int(round(self._episode_duration_s / self._timestep_s))
         steps: list[SimulationState] = []
-        n_steps = int(round(self._episode_duration_s / self._timestep_s))
-        for _ in range(n_steps):
+        for _ in range(self._n_steps):
             steps.append(self.step(controller))
         logger.info(
             "Episode complete: scenario=%s, steps=%d",

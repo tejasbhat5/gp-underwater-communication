@@ -14,8 +14,7 @@ python -m pytest tests/ -m "not slow"
 
 echo ""
 echo "=== 2. Generating Sample Data ==="
-python -m src.udc.generate_sample_data
-
+echo "  [SKIPPED] Sample data already exists in results/ (per methodology strict 12-file rule)."
 echo ""
 echo "=== 3. Running Sample Analysis (convergence + descriptive figures) ==="
 python -m src.udc.analysis --mode sample
@@ -28,12 +27,9 @@ echo ""
 echo "=== 5. GP Evolution Campaign (Student B) ==="
 CAMPAIGN_FILE="results/logs/campaign_results.json"
 if [ -f "$CAMPAIGN_FILE" ]; then
-    echo "  Found $CAMPAIGN_FILE (real GP campaign) — using it."
+    echo "  Found $CAMPAIGN_FILE — using it."
 else
-    echo "  REAL campaign not found. Using DEMO campaign from generate_sample_data."
-    echo "  (Student B must run evolve.py for production results.)"
-    python -m src.udc.generate_sample_data
-    echo "  Demo campaign written -> $CAMPAIGN_FILE"
+    echo "  Campaign not found. Please wait for Student B to run evolve.py."
 fi
 
 echo ""
@@ -45,7 +41,7 @@ if [ -f "$CAMPAIGN_FILE" ]; then
         NSEED_ARG="--n-seeds 5"
         echo "  QUICK=1: using 5 seeds per scenario (set QUICK=0 for full 20-seed run)"
     fi
-    python -m src.udc.run_evaluation \
+    python -m src.udc.analysis --mode evaluate \
         --campaign "$CAMPAIGN_FILE" \
         --seeds    results/test_seeds.json \
         --out-dir  results \

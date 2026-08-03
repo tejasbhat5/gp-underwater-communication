@@ -219,7 +219,7 @@ channel:
 # TTL is drawn from a truncated normal (§2.2: ttl_s {mean, std, min}).
 # ---------------------------------------------------------------------------
 traffic:
-  arrival_rate_per_s: 20       # §2.2 | Poisson lambda | 20 blocks/s.
+  arrival_rate_per_s: 250       # §2.2 | Poisson lambda | 20 blocks/s.
                                #   Units: blocks/s. Matters: this is the ONLY
                                #   parameter that may be adjusted if G1
                                #   calibration fails (§10.4). Offered load

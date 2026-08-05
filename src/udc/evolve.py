@@ -16,7 +16,7 @@ import deap.gp as gp
 from deap import base, creator, tools
 
 from .episode import EpisodeRunner
-from .gp import GPController, GPPrimitiveSet
+from .gp import GPController, create_pset, configure_toolbox
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +76,13 @@ def run_one_evolution(
 ) -> Dict[str, Any]:
     """Runs a single GP evolution run with seed 1000 + run_index.
 
+    Uses the properly configured toolbox from gp.configure_toolbox() which
+    provides:
+    - gen_grow_typed for Ctx-aware tree generation (avoids genHalfAndHalf crash)
+    - gp.staticLimit with height-based depth limiting
+    - selDoubleTournament for mating selection (§6.3 parsimony pressure)
+    - selNSGA2 for survival selection (§6.3)
+
     Returns dictionary containing run history, Pareto front, and generation logs.
     """
     run_seed = 1000 + run_index
@@ -84,22 +91,8 @@ def run_one_evolution(
     # Fixed 3 seeds for fitness evaluation during this run
     eval_seeds = [run_seed * 10 + i for i in range(seeds_k)]
 
-    gp_pset = GPPrimitiveSet()
-    pset = gp_pset.pset
-
-    toolbox = base.Toolbox()
-    toolbox.register("expr", gp.genHalfAndHalf, pset=pset, min_=1, max_=3)
-    toolbox.register("individual", tools.initIterate, creator.Individual, toolbox.expr)
-    toolbox.register("population", tools.initRepeat, list, toolbox.individual)
-
-    # Operators
-    toolbox.register("mate", gp.cxOnePoint)
-    toolbox.register("expr_mut", gp.genFull, min_=0, max_=2)
-    toolbox.register("mutate", gp.mutUniform, expr=toolbox.expr_mut, pset=pset)
-    toolbox.decorate("mate", gp.staticLimit(key=len, max_value=6))
-    toolbox.decorate("mutate", gp.staticLimit(key=len, max_value=6))
-
-    toolbox.register("select", tools.selNSGA2)
+    pset = create_pset()
+    toolbox = configure_toolbox(pset, config={"population_size": pop_size})
 
     # Initial population
     pop = toolbox.population(n=pop_size)
@@ -113,7 +106,8 @@ def run_one_evolution(
     history: List[Dict[str, Any]] = []
 
     for gen in range(1, generations + 1):
-        offspring = tools.selTournamentDCD(pop, len(pop))
+        # Mating selection: selDoubleTournament with parsimony pressure (§6.3)
+        offspring = toolbox.mating_select(pop, len(pop))
         offspring = [toolbox.clone(ind) for ind in offspring]
 
         # Apply Crossover and Mutation

@@ -69,41 +69,39 @@ def run_full_analysis(
     records.sort(key=lambda r: r.get("generation", 0))
 
     generations = [r["generation"] for r in records]
-    fitness = [r["fitness"] for r in records]
-    latency = [r["latency"] for r in records]
-    throughput = [r["throughput"] for r in records]
-    pdr = [r["pdr"] for r in records]
+    weighted_pdr = [r["weighted_pdr"] for r in records]
+    penalised_latency_ms = [r["penalised_latency_ms"] for r in records]
+    critical_pdr = [r["critical_pdr"] for r in records]
 
-    conv = fitness_convergence(fitness)
+    conv = fitness_convergence(weighted_pdr)
 
     plotting.convergence_plot(
         generations,
-        fitness,
+        weighted_pdr,
         conv["converged_at"],
-        out_path=f"{out_dir}/figures/fitness_convergence.png",
+        out_path=f"{out_dir}/figures/weighted_pdr_convergence.png",
     )
     plotting.line_plot(
         generations,
-        latency,
+        penalised_latency_ms,
         "Generation",
-        "Latency (ms)",
+        "Penalised Latency (ms)",
         "Latency vs Generation",
         out_path=f"{out_dir}/figures/latency_vs_generation.png",
     )
-    plotting.multi_line_plot(
+    plotting.line_plot(
         generations,
-        {"Throughput": throughput, "PDR (x100)": [p * 100 for p in pdr]},
+        critical_pdr,
         "Generation",
-        "Value",
-        "Throughput & PDR vs Generation",
-        out_path=f"{out_dir}/figures/throughput_pdr.png",
+        "Critical PDR",
+        "Critical PDR vs Generation",
+        out_path=f"{out_dir}/figures/critical_pdr_vs_generation.png",
     )
 
     summary = {
-        "fitness_convergence": conv,
-        "latency_ci95": summarize(records, "latency"),
-        "throughput_ci95": summarize(records, "throughput"),
-        "pdr_ci95": summarize(records, "pdr"),
+        "weighted_pdr_convergence": conv,
+        "latency_ci95": summarize(records, "penalised_latency_ms"),
+        "critical_pdr_ci95": summarize(records, "critical_pdr"),
     }
     os.makedirs(f"{out_dir}/statistics", exist_ok=True)
     with open(f"{out_dir}/statistics/summary.json", "w", encoding="utf-8") as f:

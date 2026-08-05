@@ -220,14 +220,13 @@ def run_evaluation(
         history = run.get("history", [])
         if not history:
             continue
-        # Normalise field names to match analysis.run_full_analysis expectations
+        # Map correct Methodology 6.2 objectives
         records = [
             {
                 "generation": h["generation"],
-                "fitness":    h.get("best_weighted_pdr", h.get("fitness", 0.0)),
-                "latency":    h.get("best_latency_ms",   h.get("latency", 0.0)),
-                "throughput": h.get("throughput", 0.0),
-                "pdr":        h.get("best_critical_pdr", h.get("pdr", 0.0)),
+                "weighted_pdr": h.get("best_weighted_pdr", 0.0),
+                "penalised_latency_ms": h.get("best_latency_ms", 0.0),
+                "critical_pdr": h.get("best_critical_pdr", 0.0),
             }
             for h in history
         ]

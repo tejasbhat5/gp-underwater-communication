@@ -46,10 +46,9 @@ def _fake_convergence_records(n: int = 10) -> List[Dict[str, Any]]:
     return [
         {
             "generation": g,
-            "fitness": round(0.5 + g * 0.04, 4),
-            "latency": round(200.0 - g * 5.0, 2),
-            "throughput": round(30.0 + g * 1.0, 2),
-            "pdr": round(min(0.99, 0.5 + g * 0.04), 4),
+            "weighted_pdr": round(0.5 + g * 0.04, 4),
+            "penalised_latency_ms": round(200.0 - g * 5.0, 2),
+            "critical_pdr": round(min(0.99, 0.5 + g * 0.04), 4),
         }
         for g in range(n)
     ]
@@ -93,36 +92,36 @@ def _fake_per_seed_data(
 
 class TestLoadRecords:
     def test_load_json_list(self, tmp_path):
-        records = [{"generation": 0, "fitness": 0.5},
-                   {"generation": 1, "fitness": 0.6}]
+        records = [{"generation": 0, "weighted_pdr": 0.5},
+                   {"generation": 1, "weighted_pdr": 0.6}]
         p = tmp_path / "run.json"
         p.write_text(json.dumps(records))
         loaded = load_records(str(p))
         assert len(loaded) == 2
         assert loaded[0]["generation"] == 0
-        assert loaded[1]["fitness"] == 0.6
+        assert loaded[1]["weighted_pdr"] == 0.6
 
     def test_load_json_single_object_wrapped(self, tmp_path):
         """A bare JSON object (not array) is wrapped in a list."""
-        record = {"generation": 0, "fitness": 0.5}
+        record = {"generation": 0, "weighted_pdr": 0.5}
         p = tmp_path / "run.json"
         p.write_text(json.dumps(record))
         loaded = load_records(str(p))
         assert len(loaded) == 1
-        assert loaded[0]["fitness"] == 0.5
+        assert loaded[0]["weighted_pdr"] == 0.5
 
     def test_load_csv(self, tmp_path):
         p = tmp_path / "run.csv"
         with open(p, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["generation", "fitness"])
+            writer = csv.DictWriter(f, fieldnames=["generation", "weighted_pdr"])
             writer.writeheader()
-            writer.writerow({"generation": "0", "fitness": "0.75"})
-            writer.writerow({"generation": "1", "fitness": "0.80"})
+            writer.writerow({"generation": "0", "weighted_pdr": "0.75"})
+            writer.writerow({"generation": "1", "weighted_pdr": "0.80"})
         loaded = load_records(str(p))
         assert len(loaded) == 2
         # Numeric strings should be coerced
         assert loaded[0]["generation"] == 0
-        assert isinstance(loaded[1]["fitness"], float)
+        assert isinstance(loaded[1]["weighted_pdr"], float)
 
     def test_unsupported_extension_raises(self, tmp_path):
         p = tmp_path / "data.txt"
@@ -294,15 +293,15 @@ class TestRunFullAnalysis:
         )
 
         # Output files
-        assert (tmp_path / "figures" / "fitness_convergence.png").exists()
+        assert (tmp_path / "figures" / "weighted_pdr_convergence.png").exists()
         assert (tmp_path / "figures" / "latency_vs_generation.png").exists()
-        assert (tmp_path / "figures" / "throughput_pdr.png").exists()
+        assert (tmp_path / "figures" / "critical_pdr_vs_generation.png").exists()
         assert (tmp_path / "statistics" / "summary.json").exists()
 
         # Summary schema
-        assert "fitness_convergence" in summary
+        assert "weighted_pdr_convergence" in summary
         assert "latency_ci95" in summary
-        assert "pdr_ci95" in summary
+        assert "critical_pdr_ci95" in summary
 
     def test_summary_json_parseable(self, tmp_path):
         records = _fake_convergence_records(n=10)
@@ -312,9 +311,9 @@ class TestRunFullAnalysis:
 
         stats_file = tmp_path / "statistics" / "summary.json"
         data = json.loads(stats_file.read_text())
-        assert "fitness_convergence" in data
+        assert "weighted_pdr_convergence" in data
         # convergence dict has expected keys
-        conv = data["fitness_convergence"]
+        conv = data["weighted_pdr_convergence"]
         assert "final_fitness" in conv
         assert "best_fitness" in conv
 

@@ -484,23 +484,37 @@ class Network:
                     inflight = None
 
             # 5c. Skip transmission if the link is unavailable this step.
-            if inflight is None or not ls.available:
+            if not ls.available:
                 continue
 
             # 5d. Byte budget for this step = rate_bps / 8 * dt (§10.2).
+            # Use a while loop so that leftover bandwidth from a completed
+            # block carries over to the next queued block.  Without this,
+            # high-rate links (e.g. fiber at 200 Mbps) waste most of their
+            # budget when small blocks finish mid-step.
             budget = ls.rate_bps / 8.0 * dt
-            inflight.remaining_bytes -= budget
-            if inflight.remaining_bytes <= 0.0:
-                # Block fully serialised — apply channel loss.
-                if self._rng.random() < ls.loss_rate:
-                    dropped.append(inflight.block)
+            while budget > 0.0:
+                inflight = self._in_flight[lid]
+                if inflight is None:
+                    break
+                inflight.remaining_bytes -= budget
+                if inflight.remaining_bytes <= 0.0:
+                    # Block fully serialised — carry over surplus budget.
+                    budget = -inflight.remaining_bytes
+                    # Apply channel loss.
+                    if self._rng.random() < ls.loss_rate:
+                        dropped.append(inflight.block)
+                    else:
+                        delivered.append(inflight.block)
+                    # Update ChannelManager queue statistics.
+                    self._channels.dequeue(lid, inflight.block.size_bytes)
+                    self._in_flight[lid] = None
+                    # Promote the next queued block so it can absorb
+                    # the remaining budget in the next iteration.
+                    self._promote_if_idle(lid)
                 else:
-                    delivered.append(inflight.block)
-                # Update ChannelManager queue statistics.
-                self._channels.dequeue(lid, inflight.block.size_bytes)
-                self._in_flight[lid] = None
-                # Automatically start the next queued block, if any.
-                self._promote_if_idle(lid)
+                    # Block still transmitting — budget fully consumed.
+                    break
 
         # 6. Advance time.
         self._t = t_end

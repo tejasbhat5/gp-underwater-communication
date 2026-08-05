@@ -60,13 +60,18 @@ class EpisodeRunner:
 
         all_generated: set[str] = set()
         delivered_blocks: List[Tuple[Block, float]] = []
-        dropped_channel_count = 0
-        dropped_overflow_count = 0
+        dropped_count = 0
         expired_count = 0
         held_count = 0
         bytes_delivered = 0
         queue_bytes_samples: List[float] = []
         allocations: dict[str, float] = {lid: 0.0 for lid in net.link_ids}
+
+        # Collect the physical residual from the final step.
+        # network.py populates state.residual only on the last step;
+        # it contains blocks still queued, in-flight, or in the backlog
+        # when the episode ends (§4.3 accounting identity).
+        residual_blocks: List[Block] = []
 
         for state in states:
             # Track states and throughput
@@ -81,26 +86,23 @@ class EpisodeRunner:
                 bytes_delivered += blk.size_bytes
             for blk in state.dropped:
                 all_generated.add(blk.block_id)
-                dropped_channel_count += 1
+                dropped_count += 1
             for blk in state.expired:
                 all_generated.add(blk.block_id)
                 expired_count += 1
             for blk in state.held:
                 all_generated.add(blk.block_id)
                 held_count += 1
+            # Capture residual (only non-empty on the final step)
+            for blk in state.residual:
+                all_generated.add(blk.block_id)
+                residual_blocks.append(blk)
 
         delivered_ids = {b.block_id for b, _ in delivered_blocks}
-        delivered_map = {b.block_id: (b, lat) for b, lat in delivered_blocks}
 
-        # Build BlockRecords
-        # Residual at end: generated blocks that were not delivered, expired, or dropped_channel
-        # Note: blocks still in queue/backlog at end of episode count as residual_at_end.
+        # Build BlockRecords for objective computation.
+        # Delivered blocks: use actual latency.
         block_records: List[BlockRecord] = []
-
-        # We construct block records for all delivered blocks and all undelivered blocks
-        # We need the full collection of blocks
-        # Reconstruct all generated blocks:
-        # Delivered blocks
         for b, lat in delivered_blocks:
             block_records.append(
                 BlockRecord(
@@ -111,21 +113,27 @@ class EpisodeRunner:
                 )
             )
 
-        # Non-delivered blocks
-        # For non-delivered blocks, we retrieve their records from expired/dropped/pending states
-        non_delivered_blocks: set[Block] = set()
+        # Non-delivered blocks: expired, dropped, residual, and pending.
+        # Use a set keyed by block_id to avoid double-counting blocks that
+        # appear in multiple step snapshots (e.g. a pending block shows up
+        # every step until it is routed, dropped, or expired).
+        non_delivered_blocks: dict[str, Block] = {}
         for state in states:
             for blk in state.expired:
                 if blk.block_id not in delivered_ids:
-                    non_delivered_blocks.add(blk)
+                    non_delivered_blocks[blk.block_id] = blk
             for blk in state.dropped:
                 if blk.block_id not in delivered_ids:
-                    non_delivered_blocks.add(blk)
+                    non_delivered_blocks[blk.block_id] = blk
             for blk in state.pending:
                 if blk.block_id not in delivered_ids:
-                    non_delivered_blocks.add(blk)
+                    non_delivered_blocks[blk.block_id] = blk
+        # Also include residual blocks (queued/in-flight at episode end)
+        for blk in residual_blocks:
+            if blk.block_id not in delivered_ids:
+                non_delivered_blocks[blk.block_id] = blk
 
-        for b in non_delivered_blocks:
+        for b in non_delivered_blocks.values():
             block_records.append(
                 BlockRecord(
                     priority=int(b.priority),
@@ -144,23 +152,33 @@ class EpisodeRunner:
 
         n_gen = len(block_records)
         n_del = len(delivered_ids)
+        n_residual = len(residual_blocks)
         expiry_rate = expired_count / n_gen if n_gen > 0 else 0.0
-        overflow_rate = dropped_overflow_count / n_gen if n_gen > 0 else 0.0
+        # network.py merges channel-loss and overflow drops into a single
+        # ``dropped`` list (overflow at enqueue time, channel at transmit
+        # time).  We report the combined count; the §4.3 identity uses
+        # ``dropped`` as a single bucket:
+        #   generated = delivered + dropped + expired + residual
+        overflow_rate = 0.0  # not separable from channel drops in current sim
         hold_rate = held_count / n_gen if n_gen > 0 else 0.0
         mean_qb = sum(queue_bytes_samples) / len(queue_bytes_samples) if queue_bytes_samples else 0.0
 
         jfi = jains_fairness_index(list(allocations.values())) if allocations else 1.0
 
-        # Assert accounting identity
-        residual_at_end = n_gen - n_del - dropped_channel_count - dropped_overflow_count - expired_count
+        # Assert accounting identity using the PHYSICAL residual from the
+        # simulator, not an algebraic back-calculation.
         assert accounting_identity_holds(
             generated=n_gen,
             delivered=n_del,
-            dropped_channel=dropped_channel_count,
-            dropped_overflow=dropped_overflow_count,
+            dropped_channel=dropped_count,  # combined channel + overflow
+            dropped_overflow=0,             # already included in dropped_count
             expired=expired_count,
-            residual_at_end=max(0, residual_at_end),
-        ), f"Accounting identity failed: gen={n_gen}, del={n_del}, residual={residual_at_end}"
+            residual_at_end=n_residual,
+        ), (
+            f"Accounting identity failed: gen={n_gen}, del={n_del}, "
+            f"dropped={dropped_count}, expired={expired_count}, "
+            f"residual={n_residual}"
+        )
 
         res = EpisodeResult(
             weighted_pdr=w_pdr,

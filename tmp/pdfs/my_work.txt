@@ -1,0 +1,776 @@
+Underwater AI Data Centre — Student A
+Design & Understanding Document
+Table of Contents
+Table of Contents .................................................................................................................................... 1
+PHASE 1 — PROJECT UNDERSTANDING .................................................................................................. 3
+1.1 What Student A Is Building ........................................................................................................... 3
+1.2 Why Student A Is Necessary ......................................................................................................... 3
+1.3 How Student A Interacts with Student B and Student C ............................................................... 4
+1.4 Complete Data Flow Through the Simulator ................................................................................. 4
+1.5 Key Insight: The Frozen Contract ................................................................................................... 6
+PHASE 2 — STUDENT A DESIGN UNDERSTANDING ................................................................................ 7
+2.1 config/default.yaml ....................................................................................................................... 7
+2.2 channel.py ..................................................................................................................................... 7
+2.3 traffic.py ........................................................................................................................................ 8
+2.4 network.py .................................................................................................................................... 8
+2.5 scenarios.py .................................................................................................................................. 8
+PHASE 3 — config/default.yaml .............................................................................................................. 9
+PHASE 4 — channel.py ARCHITECTURE ................................................................................................ 16
+4.1 LinkState Lifecycle ....................................................................................................................... 16
+4.2 Channel Modelling Pipeline ........................................................................................................ 17
+4.3 UML Class Diagram ..................................................................................................................... 18
+4.4 Flowchart .................................................................................................................................... 19
+4.5 Why Every Stage Exists ................................................................................................................ 20
+PHASE 5 — TRAFFIC GENERATION ........................................................................................................ 20
+5.1 The Traffic Genera(cid:415)on Process.................................................................................................... 20
+5.2 Poisson Arrivals — Why Poisson? ............................................................................................... 22
+5.3 Service Time — Using Your Completed Table ............................................................................. 22
+5.3 Offered Load Calcula(cid:415)on ............................................................................................................. 23
+5.4 Why This Ma(cid:425)ers ........................................................................................................................ 23
+PHASE 6 — FAILURE SCENARIOS ........................................................................................................... 24
+6.1 Scenario 1: normal (Training) ...................................................................................................... 24
+6.2 Scenario 2: cable_severed (Training) .......................................................................................... 24
+6.3 Scenario 3: acous(cid:415)c_degraded (Training) ................................................................................... 25
+
+6.4 Scenario 4: acous(cid:415)c_jamming (Held-Out) .................................................................................. 26
+6.5 Scenario 5: compound_failure (Held-Out) .................................................................................. 26
+6.6 Summary Table ............................................................................................................................ 27
+PHASE 7 — SUPERVISOR DELIVERABLES ............................................................................................... 27
+7.1 Polished config/default.yaml ...................................................................................................... 27
+7.2 Professional Architecture Diagram for channel.py ..................................................................... 28
+7.3 Concise Technical Notes .............................................................................................................. 28
+7.4 How Your Service-Time Table Supports These Conclusions ........................................................ 29
+PHASE 8 — MATHEMATICAL UNDERSTANDING .................................................................................... 30
+8.1 Service Time (Serialisa(cid:415)on Delay) ............................................................................................... 30
+8.2 Propaga(cid:415)on Delay ....................................................................................................................... 31
+8.3 Modem Delay .............................................................................................................................. 31
+8.4 Total Latency ............................................................................................................................... 32
+PHASE 9 — IMPLEMENTATION .............................................................................................................. 33
+9.1 From Understanding to Code ...................................................................................................... 33
+9.2 Build Order for Student A's Modules .......................................................................................... 33
+9.3 Implementa(cid:415)on Checklist Against the Frozen Contract .............................................................. 33
+9.4 What "Done" Looks Like for Student A ....................................................................................... 34
+
+PHASE 1 — PROJECT UNDERSTANDING
+1.1 What Student A Is Building
+Student A (Simula(cid:415)on and Physics) is building the world model — the simulated underwater data
+centre environment in which the GP-evolved controller operates. Specifically, Student A owns three
+modules:
+Module File Responsibility
+Models the three physical links (fiber, op(cid:415)cal wireless, acous(cid:415)c) with degrada(cid:415)on,
+Channel Model channel.py
+noise, and failure events
+Traffic
+traffic.py Generates data blocks according to a Poisson process with a specified traffic mix
+Generator
+Network Manages per-link priority queues, the byte-budget service loop, and link state
+network.py
+Simulator updates
+Student A also owns scenarios.py (the 5 degrada(cid:415)on presets) and contributes to config/default.yaml.
+In one sentence: Student A builds the physics engine that makes the simula(cid:415)on realis(cid:415)c enough for
+the GP to learn meaningful policies.
+1.2 Why Student A Is Necessary
+Without Student A's work, there is no environment. The GP controller (Student B) needs a world to
+act in and receive feedback from. The evalua(cid:415)on/sta(cid:415)s(cid:415)cs (Student C) needs ground-truth
+EpisodeResults to analyse. Student A provides:
+1. Physical realism — the three links have fundamentally different physics (propaga(cid:415)on speed,
+bandwidth, SNR, loss). These differences are what create the policy problem.
+2. Stochas(cid:415)city — Gaussian noise on all channel parameters means the same decision can have
+different outcomes, forcing the GP to learn robust policies.
+3. Failure injec(cid:415)on — the 5 scenarios (normal, cable_severed, acous(cid:415)c_degraded,
+acous(cid:415)c_jamming, compound_failure) are the experimental condi(cid:415)ons. Without them, there
+is no research ques(cid:415)on.
+4. Traffic realism — heterogeneous block sizes with different priori(cid:415)es and TTLs create the
+triage problem that makes the paper interes(cid:415)ng.
+
+1.3 How Student A Interacts with Student B and Student C
+1.4 Complete Data Flow Through the Simulator
+Here is the step-by-step data flow for a single (cid:415)mestep (and across an en(cid:415)re episode):
+TIME t ─────────────────────────────────────────────────────────────────
+STEP 1: TRAFFIC GENERATION (Student A — traffic.py)
+Input: arrival_rate_per_s = 20, traffic mix, size distribu(cid:415)on, TTL distribu(cid:415)on
+Process: Poisson process → N blocks this (cid:415)mestep
+Output: List[Block] with block_id, btype, priority, size_bytes, crea(cid:415)on_(cid:415)me, (cid:425)l_s
+Example: At t=0.05s, 2 blocks generated:
+Block(id="b001", type=SENSOR, priority=LOW, size=50KB, (cid:425)l=30s)
+Block(id="b002", type=EMERGENCY, priority=CRITICAL, size=2KB, (cid:425)l=30s)
+STEP 2: CHANNEL UPDATE (Student A's channel.py)
+Input: Base link parameters, degrada(cid:415)on knob D, jamming state, (cid:415)mestep
+Process: baseline → +Gaussian noise → degrada(cid:415)on mul(cid:415)plier → failure events
+
+Output: dict[str, LinkState]
+Example: {
+"fiber": LinkState(rate=200Mbps, lat=1.1ms, loss=0.001, snr=40dB, available=True, queue=0),
+"op(cid:415)cal": LinkState(rate=100Mbps, lat=5.0ms, loss=0.02, snr=25dB, available=True, queue=0),
+"acous(cid:415)c": LinkState(rate=0.05Mbps, lat=250ms, loss=0.08, snr=15dB, available=True, queue=0)
+}
+STEP 3: CONTROLLER DECISION (Student B's gp.py / baselines.py)
+Input: Block, dict[LinkState], current (cid:415)me t
+Process: For each available link, evaluate GP tree → score
+Select max score; if max < defer_threshold → HOLD
+Output: link_id (str) or None (HOLD)
+Example: For EMERGENCY block → "fiber" (highest score)
+For STORAGE block when fiber severed → "op(cid:415)cal" (acous(cid:415)c scored low due to
+service_(cid:415)me_norm)
+STEP 4: NETWORK ENQUEUE (Student A's network.py)
+Input: Block, link_id
+Process: Insert into link's priority queue, ordered by controller.score()
+Output: Updated queue state
+Example: fiber.queue = [b001(SENSOR), b002(EMERGENCY)] ← ordered by score
+STEP 5: BYTE-BUDGET SERVICE (Student A's network.py)
+Input: LinkState (for rate), queue, (cid:415)mestep_s
+Process: budget = rate_bps / 8 * (cid:415)mestep_s
+while budget > 0 and queue not empty:
+peek highest-score block
+if remaining_bytes ≤ budget: complete block, budget -= remaining
+else: par(cid:415)al send, budget = 0
+Output: List of completed blocks, updated queue, updated bytes_sent
+Example: fiber budget = 200e6/8 * 0.001 = 25,000 bytes
+
+b002 (2KB = 2000 bytes) → completed in 0.08ms
+b001 (50KB = 50000 bytes) → needs 2+ (cid:415)mesteps
+STEP 6: METRICS UPDATE (Student C's metrics.py)
+Input: Completed blocks, expired blocks, dropped blocks, queue states
+Process: Track delivered, expired, dropped; compute PDR, latency, JFI
+Output: Incremental metric updates
+EPISODE END:
+EpisodeResult {
+weighted_pdr: 0.87,
+penalised_latency_ms: 45.2,
+cri(cid:415)cal_pdr: 0.99,
+jfi: 0.92,
+expiry_rate: 0.03,
+overflow_rate: 0.01,
+hold_rate: 0.05,
+throughput_bps: 165e6,
+mean_queue_bytes: 45000
+}
+1.5 Key Insight: The Frozen Contract
+The contract.py file (frozen on Day 2) is the interface boundary that makes parallel work possible:
+ Student A produces LinkState objects and consumes Block objects and link_id decisions
+ Student B consumes LinkState and Block, produces link_id decisions
+ Student C consumes EpisodeResult objects
+Nobody reads anyone else's internals. This is classic so(cid:332)ware engineering applied to research — it
+prevents the "I changed my data structure and broke your code" problem that kills mul(cid:415)-person
+projects.
+
+PHASE 2 — STUDENT A DESIGN UNDERSTANDING
+2.1 config/default.yaml
+Aspect Detail
+Single source of truth for all simula(cid:415)on parameters. Every numerical value in the simulator traces
+Purpose
+back to this file.
+Inputs None (it is the root configura(cid:415)on)
+Outputs A dic(cid:415)onary consumed by all modules at ini(cid:415)alisa(cid:415)on
+Internal
+Define link parameters, traffic parameters, scenario knobs, simula(cid:415)on (cid:415)mestep, episode dura(cid:415)on
+responsibili(cid:415)es
+Dependencies None (it is the dependency for everything else)
+Interac(cid:415)on Read once at startup by channel.py, traffic.py, network.py, scenarios.py, episode.py
+Why it ma(cid:425)ers: The methodology explicitly states that if G1 calibra(cid:415)on fails,
+"adjust arrival_rate_per_s only, then re-lock. Change nothing else." This means the YAML is
+the only tuning knob — everything else is derived from it.
+2.2 channel.py
+Aspect Detail
+Models the three underwater communica(cid:415)on links as stochas(cid:415)c, degradable channels.
+Purpose
+Produces LinkState objects at each (cid:415)mestep.
+Base link parameters (from config), degrada(cid:415)on knob D (from scenario), jamming state (from
+Inputs
+scenario), current (cid:415)mestep
+Outputs dict[str, LinkState] — one per link, with effec(cid:415)ve rate, latency, loss, SNR, availability, queue state
+Internal Gaussian noise injec(cid:415)on, degrada(cid:415)on mul(cid:415)plier applica(cid:415)on, failure event processing (sever, jam),
+responsibili(cid:415)es SNR/loss computa(cid:415)on
+Dependencies contract.py (for LinkState dataclass), config/default.yaml (for base parameters)
+Interac(cid:415)on Called by episode.py at each (cid:415)mestep; output consumed by Controller.decide() and network.py
+
+2.3 traffic.py
+Aspect Detail
+Purpose Generate data blocks according to a Poisson arrival process with a specified traffic mix
+Inputs arrival_rate_per_s, mix (type distribu(cid:415)on), size_std_frac(cid:415)on, (cid:425)l_s distribu(cid:415)on
+Outputs List[Block] — new blocks generated this (cid:415)mestep
+Internal Poisson sampling, block type selec(cid:415)on, size sampling (lognormal around mean), TTL assignment,
+responsibili(cid:415)es block ID genera(cid:415)on
+Dependencies contract.py (for Block and Priority), config/default.yaml
+Called by episode.py at each (cid:415)mestep. Output blocks flow
+Interac(cid:415)on
+to controller.decide() then network.enqueue()
+2.4 network.py
+Aspect Detail
+Purpose Manage per-link priority queues and execute the byte-budget service loop
+Inputs LinkState dict (for queue state), Block + link_id (for enqueue), (cid:415)mestep_s (for budget)
+Outputs Updated LinkState (with new queue_bytes, queue_depth), completed blocks, expired blocks
+Internal Priority-queue inser(cid:415)on (ordered by controller.score()), byte-budget service, TTL expiry checking,
+responsibili(cid:415)es overflow detec(cid:415)on
+Dependencies contract.py (for LinkState, Block), config/default.yaml (for (cid:415)mestep)
+Interac(cid:415)on Receives rou(cid:415)ng decisions from controller, executes service, feeds results to metrics.py
+2.5 scenarios.py
+Aspect Detail
+Purpose Define the 5 degrada(cid:415)on presets (3 training, 2 held-out)
+
+Aspect Detail
+Inputs Scenario name
+Outputs Degrada(cid:415)on knob D, failure event configura(cid:415)on, jamming parameters
+Internal responsibili(cid:415)es Map scenario name → parameter overrides
+Dependencies config/default.yaml (for base values)
+Interac(cid:415)on Called by episode.py at episode start to configure channel.py
+PHASE 3 — config/default.yaml
+Below is the produc(cid:415)on-quality configura(cid:415)on file. Every value is annotated with its methodology
+source.
+# =============================================================================
+# config/default.yaml
+# Underwater Data Centre — GP Communica(cid:415)on Controller
+# =============================================================================
+# Every numerical value references a specific sec(cid:415)on of the methodology.
+# If G1 calibra(cid:415)on fails, ONLY arrival_rate_per_s may be adjusted.
+# =============================================================================
+# ---------------------------------------------------------------------------
+# SIMULATION CONTROL
+# ---------------------------------------------------------------------------
+simula(cid:415)on:
+(cid:415)mestep_s: 0.001 # 1 ms — §10.2 byte-budget service loop
+# Budget = rate_bps / 8 * (cid:415)mestep_s
+# Smaller → finer granularity but more steps
+# Larger → coarser but faster simula(cid:415)on
+episode_dura(cid:415)on_s: 60.0 # 60 seconds per episode
+# Long enough for ~1200 blocks (20/s × 60s) to accumulate meaningful
+
+# sta(cid:415)s(cid:415)cs. Short enough for 346k episodes to complete in ~30 min.
+# Not explicitly stated in methodology; derived from traffic rate ×
+# reasonable sta(cid:415)s(cid:415)cal sample size.
+# ---------------------------------------------------------------------------
+# LINK DEFINITIONS — §2.1 The Three Links
+# ---------------------------------------------------------------------------
+# All base parameters are from the methodology table in §2.1.
+# Propaga(cid:415)on = distance / v where:
+# v_fiber = 2.0×10⁸ m/s, v_op(cid:415)cal = 2.25×10⁸ m/s, v_acous(cid:415)c = 1500 m/s
+# Modem latency is a separate addi(cid:415)ve term.
+# ---------------------------------------------------------------------------
+links:
+fiber:
+rate_bps: 200_000_000 # 200 Mbps — §2.1, per-rack share, NOT physical capacity
+# Modelling choice: full 1000 Mbps makes fiber effec(cid:415)vely infinite
+# and destroys the problem (defect D1 in v1.0). This is the per-rack
+# share of the shore uplink.
+distance_m: 20_000 # 20 km — §2.1
+propaga(cid:415)on_speed_ms: 200_000_000 # 2×10⁸ m/s — §2.1 note on latency
+modem_latency_ms: 1.0 # 1.0 ms — §2.1 table
+loss_rate: 0.001 # 0.001 (0.1%) — §2.1 table
+snr_db: 40.0 # 40 dB — §2.1 table
+degrada(cid:415)on_sensi(cid:415)vity: # S_x in §5 equa(cid:415)ons
+rate: 0.05 # Low sensi(cid:415)vity — fiber is robust
+latency: 0.02
+loss: 0.1
+snr: 0.05
+queue_capacity_bytes: 10_000_000 # 10 MB per-link queue
+# Modelling assump(cid:415)on: large enough to hold several STORAGE blocks
+# but small enough that overflow is possible under cable_severed.
+
+op(cid:415)cal:
+rate_bps: 100_000_000 # 100 Mbps — §2.1
+distance_m: 50 # 50 m — §2.1
+propaga(cid:415)on_speed_ms: 225_000_000 # 2.25×10⁸ m/s — §2.1 note
+modem_latency_ms: 5.0 # 5.0 ms — §2.1 table
+loss_rate: 0.02 # 0.02 (2%) — §2.1 table
+snr_db: 25.0 # 25 dB — §2.1 table
+degrada(cid:415)on_sensi(cid:415)vity:
+rate: 0.15 # Medium sensi(cid:415)vity
+latency: 0.10
+loss: 0.25
+snr: 0.15
+queue_capacity_bytes: 10_000_000
+acous(cid:415)c:
+rate_bps: 50_000 # 0.05 Mbps = 50 kbps — §2.1
+# This is ~4000× slower than fiber. The en(cid:415)re paper depends on this.
+distance_m: 300 # 300 m — §2.1
+propaga(cid:415)on_speed_ms: 1500 # 1500 m/s — §2.1 note
+modem_latency_ms: 50.0 # 50 ms — §2.1 table
+loss_rate: 0.08 # 0.08 (8%) — §2.1 table
+snr_db: 15.0 # 15 dB — §2.1 table
+degrada(cid:415)on_sensi(cid:415)vity:
+rate: 0.30 # High sensi(cid:415)vity — §2.1
+latency: 0.25
+loss: 0.40
+snr: 0.30
+queue_capacity_bytes: 10_000_000
+# ---------------------------------------------------------------------------
+
+# CHANNEL MODEL — §5
+# ---------------------------------------------------------------------------
+channel:
+# Gaussian noise standard devia(cid:415)ons — §5 equa(cid:415)ons
+# These are modelling assump(cid:415)ons, not literature-calibrated values (§11)
+noise:
+sigma_rate: 0.02 # σ_rate: 2% of base rate
+sigma_latency: 0.01 # σ_lat: 1% of base latency
+sigma_loss: 0.005 # σ_loss: 0.5% absolute
+sigma_snr: 0.5 # σ_snr: 0.5 dB
+# Acous(cid:415)c jamming — §5
+jamming:
+I_jam_db_min: 20 # Minimum jamming SNR penalty
+I_jam_db_max: 60 # Maximum jamming SNR penalty
+I_max: 60 # Normalisa(cid:415)on constant
+# snr_jam = max(0, snr_acous(cid:415)c − I_jam_db)
+# loss_jam = min(1, loss_acous(cid:415)c + 0.4 × I_jam_db / I_max)
+# ---------------------------------------------------------------------------
+# TRAFFIC GENERATION — §2.2
+# ---------------------------------------------------------------------------
+traffic:
+arrival_rate_per_s: 20 # Poisson λ — §2.2
+# 20 blocks/second. This is the ONLY parameter that may be adjusted
+# if G1 calibra(cid:415)on fails (§10.4 G1 gate).
+mix: # Traffic mix — §2.2
+SENSOR: 0.60 # 60% — bulk of traffic
+CONTROL: 0.15 # 15%
+TELEMETRY: 0.15 # 15%
+
+STORAGE: 0.05 # 5%
+EMERGENCY: 0.05 # 5%
+block_types: # Block type defini(cid:415)ons — §2.2 table
+EMERGENCY:
+size_bytes: 2_000 # 2 KB (using 1 KB = 1000 bytes)
+priority: 0 # CRITICAL
+CONTROL:
+size_bytes: 10_000 # 10 KB
+priority: 1 # HIGH
+SENSOR:
+size_bytes: 50_000 # 50 KB
+priority: 3 # LOW
+TELEMETRY:
+size_bytes: 500_000 # 500 KB
+priority: 2 # MEDIUM
+STORAGE:
+size_bytes: 20_000_000 # 20 MB
+priority: 2 # MEDIUM
+size_std_frac(cid:415)on: 0.2 # Lognormal std around mean — §2.2
+# Each block's actual size is drawn from lognormal(mean, std_frac(cid:415)on × mean)
+(cid:425)l:
+mean_s: 30.0 # Mean TTL — §2.2
+std_s: 10.0 # Std TTL — §2.2
+min_s: 5.0 # Minimum TTL — §2.2
+# TTL is drawn from truncated normal(30, 10, min=5)
+# ---------------------------------------------------------------------------
+# SCENARIOS — §8
+
+# ---------------------------------------------------------------------------
+scenarios:
+# Training scenarios (GP sees these during evolu(cid:415)on)
+normal:
+D: 0.0 # No degrada(cid:415)on
+fiber_severed: false
+jamming_ac(cid:415)ve: false
+acous(cid:415)c_snr_degrada(cid:415)on: 0.0
+cable_severed:
+D: 0.3 # Global degrada(cid:415)on 0.3
+fiber_severed: true # Fiber severed at t=0
+jamming_ac(cid:415)ve: false
+acous(cid:415)c_snr_degrada(cid:415)on: 0.0
+acous(cid:415)c_degraded:
+D: 0.6 # Global degrada(cid:415)on 0.6
+fiber_severed: false
+jamming_ac(cid:415)ve: false
+acous(cid:415)c_snr_degrada(cid:415)on: 0.7 # SNR ramped to 70% of base
+# Held-out (GP never sees these during evolu(cid:415)on)
+acous(cid:415)c_jamming:
+D: 0.2 # Global degrada(cid:415)on 0.2
+fiber_severed: false
+jamming_ac(cid:415)ve: true
+I_jam_db: 40 # 40 dB SNR penalty
+acous(cid:415)c_snr_degrada(cid:415)on: 0.0
+compound_failure:
+D: 0.4 # Global degrada(cid:415)on 0.4
+
+fiber_severed: true # Fiber severed
+jamming_ac(cid:415)ve: false
+acous(cid:415)c_snr_degrada(cid:415)on: 0.5 # Acous(cid:415)c SNR at 50%
+# ---------------------------------------------------------------------------
+# GP CONTROLLER — §6 (for reference; owned by Student B)
+# ---------------------------------------------------------------------------
+gp:
+popula(cid:415)on_size: 48 # MUST be divisible by 4 — §6.3
+genera(cid:415)ons: 40
+evalua(cid:415)on_seeds_K: 3
+crossover_probability: 0.7
+muta(cid:415)on_probability: 0.2
+max_tree_depth: 6
+independent_runs: 20
+run_seed_base: 1000
+# ---------------------------------------------------------------------------
+# BASELINES — §7
+# ---------------------------------------------------------------------------
+baselines:
+heuris(cid:415)c:
+# Sta(cid:415)cPriorityHeuris(cid:415)c — §7.1
+# R1: No link available → HOLD
+# R2: CRITICAL → fiber > op(cid:415)cal > acous(cid:415)c
+# R3: HIGH → fiber (if not congested) > op(cid:415)cal > acous(cid:415)c
+# R4: MEDIUM/LOW → least-loaded of {fiber, op(cid:415)cal}; acous(cid:415)c only if both unavailable
+# R5: Fallback → highest-SNR available link
+conges(cid:415)on_threshold: 0.7 # queue_bytes > 0.7 × capacity → congested
+random:
+# Uniform random among available links — §7.2
+
+# Sanity floor: random ≪ heuris(cid:415)c must hold on every scenario
+PHASE 4 — channel.py ARCHITECTURE
+4.1 LinkState Lifecycle
+The LinkState is an immutable snapshot of one link at one (cid:415)mestep. It is created fresh each (cid:415)mestep
+— never mutated.
+Lifecycle per (cid:415)mestep:
+1. Read base parameters from config
+2. Apply scenario degrada(cid:415)on (D × S_x)
+3. Apply Gaussian noise N(0, σ_x)
+4. Apply failure events (severance, jamming)
+5. Read queue state from network.py
+6. Construct frozen LinkState
+7. Return to episode.py
+8. Discard at end of (cid:415)mestep (next (cid:415)mestep creates new one)
+
+4.2 Channel Modelling Pipeline
+
+4.3 UML Class Diagram
+
+4.4 Flowchart
+
+4.5 Why Every Stage Exists
+Stage Why It Exists
+Without it, all scenarios are iden(cid:415)cal. The GP would learn a single policy that works everywhere
+Degrada(cid:415)on
+— no generalisa(cid:415)on challenge. D creates the problem space.
+Without noise, the simula(cid:415)on is determinis(cid:415)c and the GP overfits to exact parameter values.
+Gaussian noise
+Noise forces robustness. This is standard in RL/GP simula(cid:415)on.
+These are the experimental condi(cid:415)ons. Without them, there are no research ques(cid:415)ons. The
+Failure events
+paper lives in the cable_severed and compound scenarios.
+Queue The controller needs to see conges(cid:415)on. Without queue state in LinkState, the GP cannot learn to
+integra(cid:415)on load-balance or defer.
+Frozen Immutability prevents accidental state muta(cid:415)on across modules. This is a correctness guarantee
+dataclass for a mul(cid:415)-person project.
+PHASE 5 — TRAFFIC GENERATION
+5.1 The Traffic Genera(cid:415)on Process
+
+
+
+5.2 Poisson Arrivals — Why Poisson?
+The methodology specifies Poisson arrivals (§2.2: arrival_rate_per_s: 20). This is a modelling
+assump(cid:415)on — not a real-world measurement. Why Poisson?
+1. Memoryless property: The (cid:415)me between arrivals is exponen(cid:415)al. This is the standard model
+for independent data sources.
+2. Tractability: Poisson processes are well-understood and easy to implement.
+3. Burs(cid:415)ness: At λ=20, the variance equals the mean, so there is natural variability without
+needing a more complex model (like MMPP or self-similar traffic).
+Limita(cid:415)on (§11): Real data centre traffic is not Poisson — it exhibits burs(cid:415)ness and self-similarity.
+This is a stated simplifica(cid:415)on.
+5.3 Service Time — Using Your Completed Table
+Your service-(cid:415)me table is the physical ground truth of the simula(cid:415)on. Let me explain what it tells us:
+SERVICE TIME = size_bytes × 8 / rate_bps
+This is the (cid:415)me to push all bits onto the wire (serialisa(cid:415)on delay).
+It does NOT include propaga(cid:415)on, modem latency, or queueing.
+From your table:
+EMERGENCY (2 KB) on Acous(cid:415)c: 0.32 s ✓ (1% of deadline)
+CONTROL (10 KB) on Acous(cid:415)c: 1.60 s ✓ (5% of deadline)
+SENSOR (50 KB) on Acous(cid:415)c: 8.00 s ✓ (27% of deadline) ← BORDERLINE
+TELEMETRY (500 KB) on Acous(cid:415)c: 80.00 s ✗ (2.7× deadline)
+STORAGE (20 MB) on Acous(cid:415)c: 3200 s ✗ (107× deadline)
+ALL types on Fiber: < 1 second ✓
+ALL types on Op(cid:415)cal: < 2 seconds ✓
+The Cri(cid:415)cal Insight
+Your table proves that the only hard decisions involve acous(cid:415)c. Fiber and op(cid:415)cal can handle
+everything within the 30s deadline. The controller's en(cid:415)re job is:
+"When should I use acous(cid:415)c, and for which blocks?"
+The answer from your table:
+
+ EMERGENCY, CONTROL, SENSOR: Always safe on acous(cid:415)c (service (cid:415)me < 30s)
+ TELEMETRY, STORAGE: Never safe on acous(cid:415)c (service (cid:415)me > 30s)
+This is why the GP feature service_(cid:415)me_norm and will_expire (§6.1) are the key features — they let
+the GP discover this exact boundary.
+5.3 Offered Load Calcula(cid:415)on
+OFFERED LOAD (ρ) = Total offered traffic / Total available capacity
+Step 1: Calculate mean block size
+E[size] = Σ (mix_frac(cid:415)on × mean_size)
+= 0.60 × 50,000
++ 0.15 × 10,000
++ 0.15 × 500,000
++ 0.05 × 20,000,000
++ 0.05 × 2,000
+= 30,000 + 1,500 + 75,000 + 1,000,000 + 100
+= 1,106,600 bytes
+≈ 1.106 MB per block
+Step 2: Calculate offered traffic in bps
+Offered load = λ × E[size] × 8
+= 20 × 1,106,600 × 8
+= 177,056,000 bps
+≈ 177 Mbps
+Step 3: Calculate ρ for each scenario
+Normal: ρ = 177 / 300 = 0.59 (comfortable)
+Cable severed: ρ = 177 / 100 = 1.77 (overloaded — MUST triage)
+Compound: ρ = 177 / 100 = 1.77 (overloaded + acous(cid:415)c crippled)
+This matches the methodology's §2.3 table exactly: "Offered load ~177 Mbps."
+5.4 Why This Ma(cid:425)ers
+The offered load of ~177 Mbps is the central number in the en(cid:415)re paper:
+
+ At ρ = 0.59 (normal), the network is comfortable. Any reasonable policy works.
+ At ρ = 1.77 (cable severed), the network is overloaded. The policy MUST shed or defer traffic.
+This is where GP is expected to beat the heuris(cid:415)c.
+The heuris(cid:415)c's blind spot (§7.1) is that it never compares block size against link service (cid:415)me. It will
+queue a 20 MB STORAGE block on acous(cid:415)c, which takes 3200 seconds — far exceeding the 30s TTL.
+The GP, with service_(cid:415)me_norm and will_expire, can learn to avoid this.
+PHASE 6 — FAILURE SCENARIOS
+6.1 Scenario 1: normal (Training)
+Parameter Value Source
+D 0.0 §8
+Fiber severed No §8
+Jamming No §8
+Acous(cid:415)c SNR degrada(cid:415)on 0.0 §8
+What changes: Nothing. All three links operate at base parameters with only Gaussian noise.
+Expected behaviour: ρ = 0.59. All links available. The heuris(cid:415)c achieves weighted PDR ∈ [0.85, 0.98]
+(G1 gate). Both GP and heuris(cid:415)c perform well. This scenario exists to verify the simulator works and
+to provide a baseline.
+Why it's training: The GP needs to see normal opera(cid:415)on to learn what "good" looks like.
+6.2 Scenario 2: cable_severed (Training)
+Parameter Value Source
+D 0.3 §8
+Fiber severed Yes (t=0) §8
+Jamming No §8
+Acous(cid:415)c SNR degrada(cid:415)on 0.0 §8
+
+What changes: Fiber rate → 0, fiber available → False. Only op(cid:415)cal (100 Mbps) and acous(cid:415)c (0.05
+Mbps) remain.
+Why D=0.3: Even though fiber is severed, the remaining links experience mild environmental
+degrada(cid:415)on. This is realis(cid:415)c — a cable cut might coincide with turbidity or thermal effects.
+Expected behaviour:
+ ρ = 177/100 = 1.77 — the network is overloaded
+ Op(cid:415)cal alone cannot handle all traffic (100 Mbps < 177 Mbps)
+ The controller MUST triage: shed or defer STORAGE, protect CRITICAL
+ Heuris(cid:415)c weighted PDR ∈ [0.25, 0.60] (G1 gate)
+ This is where GP should beat the heuris(cid:415)c
+Why it's training: The GP must learn to handle the primary stress scenario.
+6.3 Scenario 3: acous(cid:415)c_degraded (Training)
+Parameter Value Source
+D 0.6 §8
+Fiber severed No §8
+Jamming No §8
+Acous(cid:415)c SNR degrada(cid:415)on 0.7 (ramped) §8
+What changes: Acous(cid:415)c SNR is reduced to 30% of base (15 dB → ~4.5 dB effec(cid:415)ve). This increases
+loss rate and reduces effec(cid:415)ve rate. The degrada(cid:415)on is ramped over the episode, meaning it gets
+progressively worse.
+Why D=0.6: High global degrada(cid:415)on plus acous(cid:415)c-specific degrada(cid:415)on. This tests whether the
+controller can adapt to a deteriora(cid:415)ng acous(cid:415)c channel.
+Expected behaviour: ρ ≈ 0.59 (fiber and op(cid:415)cal s(cid:415)ll available). The controller should shi(cid:332) traffic away
+from acous(cid:415)c as it degrades. Minor rebalancing — not a triage scenario.
+Why it's training: The GP needs to see acous(cid:415)c degrada(cid:415)on to learn to avoid it.
+
+6.4 Scenario 4: acous(cid:415)c_jamming (Held-Out)
+Parameter Value Source
+D 0.2 §8
+Fiber severed No §8
+Jamming Yes §8
+I_jam_db 40 dB §8
+Acous(cid:415)c SNR degrada(cid:415)on 0.0 §8
+What changes: Acous(cid:415)c SNR is reduced by 40 dB (15 dB → 0 dB, clamped at 0). Loss rate increases by
+0.4 × 40/60 = 0.267 (8% → ~35%). This is a communica(cid:415)on-level jamming model, NOT the physical
+HDD resonance a(cid:425)ack of Sheldon et al. (§5, §11).
+Why D=0.2: Low global degrada(cid:415)on — the problem is specifically acous(cid:415)c jamming, not general
+environmental degrada(cid:415)on.
+Expected behaviour: ρ ≈ 0.59. The controller should avoid acous(cid:415)c for anything (cid:415)me-cri(cid:415)cal.
+EMERGENCY and CONTROL should route to fiber/op(cid:415)cal. This tests whether the GP learned to avoid
+acous(cid:415)c when it's unreliable.
+Why held-out: This tests generalisa(cid:415)on. The GP never saw jamming during training. If it learned the
+general principle "avoid acous(cid:415)c when SNR is low," it should handle this scenario. If it overfit to the
+specific training degrada(cid:415)on pa(cid:425)erns, it will fail.
+6.5 Scenario 5: compound_failure (Held-Out)
+Parameter Value Source
+D 0.4 §8
+Fiber severed Yes §8
+Jamming No §8
+Acous(cid:415)c SNR degrada(cid:415)on 0.5 §8
+What changes: Fiber is severed AND acous(cid:415)c SNR is reduced to 50% (15 dB → 7.5 dB). This is the
+hardest case: only op(cid:415)cal is healthy, acous(cid:415)c is degraded, and fiber is gone.
+Why D=0.4: Moderate global degrada(cid:415)on on top of the compound failure.
+
+Expected behaviour: ρ = 1.77 (overloaded) AND acous(cid:415)c is degraded. The controller has only one
+healthy link (op(cid:415)cal at 100 Mbps) and one degraded link (acous(cid:415)c at ~25 kbps effec(cid:415)ve). This is the
+hardest triage scenario.
+Why held-out: This tests whether the controller generalises to a combina(cid:415)on of failures it never saw
+during training. The GP saw cable_severed and acous(cid:415)c_degraded separately, but never together.
+6.6 Summary Table
+| Scenario | Training/Held-Out | ρ | Fiber | Op(cid:415)cal | Acous(cid:415)c | Difficulty | |----------|-------------------|-
+--|---|-------|---------|-----------|------------| | normal | Training | 0.59 | ✓ | ✓ | ✓ | Easy | |
+cable_severed | Training | 1.77 | ✗ | ✓ | ✓ | Hard | | acous(cid:415)c_degraded | Training | 0.59 | ✓ | ✓ |
+Degraded | Medium | | acous(cid:415)c_jamming | Held-out | 0.59 | ✓ | ✓ | Jammed | Medium | |
+compound_failure | Held-out | 1.77 | ✗ | ✓ | Degraded | Hardest |
+PHASE 7 — SUPERVISOR DELIVERABLES
+7.1 Polished config/default.yaml
+This was produced in Phase 3 above. It is ready for supervisor review.
+
+7.2 Professional Architecture Diagram for channel.py
+7.3 Concise Technical Notes
+Total Offered Traffic Load
+Value: ~177 Mbps
+How calculated:
+E[block size] = Σ (mix_frac(cid:415)on × mean_size)
+= 0.60×50KB + 0.15×10KB + 0.15×500KB + 0.05×20MB + 0.05×2KB
+= 1,106,600 bytes ≈ 1.106 MB
+Offered load = λ × E[size] × 8
+= 20 × 1,106,600 × 8
+= 177,056,000 bps ≈ 177 Mbps
+
+Why it ma(cid:425)ers: This is the demand the network must serve. It determines ρ (offered load / capacity)
+for every scenario. The en(cid:415)re paper's tension comes from ρ > 1 in the cable_severed scenario.
+Remaining Network Capacity A(cid:332)er Fiber Failure
+Normal capacity: 200 + 100 + 0.05 = 300.05 Mbps ≈ 300 Mbps A(cid:332)er fiber severed: 100 + 0.05 =
+100.05 Mbps ≈ 100 Mbps Remaining frac(cid:415)on: 100/300 = 33.3%
+Why this changes controller behaviour: At 300 Mbps capacity with 177 Mbps demand (ρ = 0.59), the
+controller can be lazy — send everything on fiber, overflow to op(cid:415)cal. At 100 Mbps capacity with 177
+Mbps demand (ρ = 1.77), the controller MUST triage. It cannot deliver everything. It must decide:
+ Which blocks to drop/defer (STORAGE)
+ Which blocks to protect (CRITICAL, HIGH)
+ Whether to use acous(cid:415)c for anything (only small blocks — your table proves this)
+Why Cable Failure Changes Controller Behaviour
+The heuris(cid:415)c's blind spot is that it never compares block size against link service (cid:415)me. In normal
+opera(cid:415)on, this doesn't ma(cid:425)er — fiber handles everything. But when fiber is severed:
+1. Op(cid:415)cal (100 Mbps) is the only fast link
+2. Acous(cid:415)c (0.05 Mbps) is 4000× slower
+3. The heuris(cid:415)c will queue a 20 MB STORAGE block on acous(cid:415)c → 3200 seconds → guaranteed
+expiry
+4. A GP-evolved policy with service_(cid:415)me_norm and will_expire can learn: "If service_(cid:415)me >
+(cid:425)l_remaining, don't send on this link"
+This is the paper's key insight, and your service-(cid:415)me table is the proof.
+7.4 How Your Service-Time Table Supports These Conclusions
+Your table provides the numerical evidence for every claim above:
+Claim Table Evidence
+"Acous(cid:415)c is 4000× slower than fiber" Fiber: 0.00008s for 2KB. Acous(cid:415)c: 0.32s for 2KB. Ra(cid:415)o: 4000:1
+"Small blocks are safe on acous(cid:415)c" EMERGENCY (0.32s), CONTROL (1.6s), SENSOR (8.0s) all < 30s
+"Large blocks fail on acous(cid:415)c" TELEMETRY (80s), STORAGE (3200s) both > 30s
+8.0s = 27% of deadline. With queueing + degrada(cid:415)on, it could
+"SENSOR is borderline"
+exceed 30s
+"The controller only needs to be clever about
+All 15 combina(cid:415)ons meet deadline on fiber and op(cid:415)cal
+acous(cid:415)c"
+
+PHASE 8 — MATHEMATICAL UNDERSTANDING
+8.1 Service Time (Serialisa(cid:415)on Delay)
+Defini(cid:415)on: Time to push all bits of a block onto the physical medium.
+Formula:
+T_service = size_bytes × 8 / rate_bps
+Where:
+size_bytes × 8 = total bits in the block
+rate_bps = link's bit rate (bits per second)
+Intui(cid:415)on:
+Think of a water pipe. The block is a volume of water (bits).
+The pipe has a fixed diameter (rate). The (cid:415)me to push all water
+through is volume / flow_rate.
+A 20 MB block = 160,000,000 bits.
+On fiber (200 Mbps): 160,000,000 / 200,000,000 = 0.8 seconds.
+On acous(cid:415)c (0.05 Mbps): 160,000,000 / 50,000 = 3,200 seconds.
+The 4000× difference is because 200 Mbps / 0.05 Mbps = 4000.
+Worked example (from your table):
+TELEMETRY (500 KB) on Acous(cid:415)c:
+size_bytes = 500,000
+bits = 500,000 × 8 = 4,000,000 bits
+rate = 50,000 bps
+T_service = 4,000,000 / 50,000 = 80 seconds ✓
+
+8.2 Propaga(cid:415)on Delay
+Defini(cid:415)on:
+Time for the first bit to travel from source to des(cid:415)na(cid:415)on through
+the physical medium.
+Formula:
+T_propaga(cid:415)on = distance / v
+Where:
+distance = link length in meters
+v = propaga(cid:415)on speed in the medium (m/s)
+v_fiber = 2.0 × 10⁸ m/s (≈ 2/3 of speed of light in vacuum)
+v_op(cid:415)cal = 2.25 × 10⁸ m/s (through water)
+v_acous(cid:415)c = 1500 m/s (sound in water)
+Worked examples:
+Fiber: 20,000 m / 2.0×10⁸ m/s = 0.0001 s = 0.10 ms
+Op(cid:415)cal: 50 m / 2.25×10⁸ m/s = 2.22×10⁻⁷ s = 0.22 μs
+Acous(cid:415)c: 300 m / 1500 m/s = 0.2 s = 200 ms
+Intui(cid:415)on:
+Propaga(cid:415)on is distance-dependent, not size-dependent.
+A 2 KB block and a 20 MB block take the same propaga(cid:415)on (cid:415)me.
+Acous(cid:415)c propaga(cid:415)on is 2000× slower than fiber because sound
+travels 133,333× slower than light in water.
+8.3 Modem Delay
+Defini(cid:415)on:
+Fixed processing delay introduced by the modem hardware.
+This is a constant per link, independent of block size.
+
+Values from §2.1:
+Fiber modem: 1.0 ms
+Op(cid:415)cal modem: 5.0 ms
+Acous(cid:415)c modem: 50 ms
+Why it exists:
+Modems need (cid:415)me to encode/decode signals, perform error correc(cid:415)on,
+and handle protocol overhead. This is a hardware constant.
+Why it's separate from propaga(cid:415)on:
+Propaga(cid:415)on is physics (speed of light/sound).
+Modem delay is engineering (hardware processing).
+They are addi(cid:415)ve but have different causes.
+8.4 Total Latency
+Formula (§2.1):
+latency = propaga(cid:415)on + modem + queueing_wait + size_bytes × 8 / rate_bps
+Worked example — SENSOR (50 KB) on acous(cid:415)c, no queueing:
+propaga(cid:415)on = 300 m / 1500 m/s = 0.2 s
+modem = 50 ms = 0.05 s
+queueing_wait = 0 s (no queueing, per the example's stated assump(cid:415)on)
+serialisa(cid:415)on = size_bytes × 8 / rate_bps = 50,000 × 8 / 50,000 = 8.0 s
+latency = 0.2 + 0.05 + 0 + 8.0 = 8.25 seconds
+
+Note that this 8.25 s figure is the total latency, slightly higher than the 8.0 s serialisa(cid:415)on-only figure
+quoted in the service-(cid:415)me table (§5.3), because propaga(cid:415)on and modem delay are added on top.
+Both are consistent: the service-(cid:415)me table isolates the serialisa(cid:415)on term specifically because that is
+the term that scales with block size and is therefore the term the GP controller must reason about;
+propaga(cid:415)on and modem delay are fixed per-link constants that do not change the rou(cid:415)ng decision.
+PHASE 9 — IMPLEMENTATION
+9.1 From Understanding to Code
+Everything above — the frozen contract, the channel model, the traffic generator, the service-(cid:415)me
+table, and the latency mathema(cid:415)cs — exists to be turned into the 12-file codebase described in the
+methodology's §10.1. This sec(cid:415)on maps Student A's design directly onto that implementa(cid:415)on, in the
+order the 20-day schedule (§10.4) actually requires it.
+9.2 Build Order for Student A's Modules
+Day Module What gets built and why this order
+Implement the dataclasses and Protocol from §4.1 exactly as specified — LinkState, Block,
+Priority, Controller, EpisodeResult. This is frozen a(cid:332)er Day 2, so it must be correct before any
+1–2 contract.py
+other module is wri(cid:425)en. Nothing else can start un(cid:415)l this compiles and the supervisor signs off at
+Gate G0.
+Build the channel pipeline from §4.2 (degrada(cid:415)on → noise → failures → LinkState), the
+channel.py, traffic.py,
+Poisson/lognormal traffic generator from §5.1, the byte-budget service loop from §10.2, and the
+3–6 network.py,
+5 scenario presets from §8. Write both baselines (§7) alongside these so the accoun(cid:415)ng-iden(cid:415)ty
+scenarios.py
+unit test (§4.3) and Gate G1 calibra(cid:415)on can run against real numbers, not stubs.
+Wire the six-step loop from §1.4 together (traffic → channel → controller → enqueue → service
+7–8 episode.py → metrics) so Student B's GP controller has a live environment to evaluate against at Gate G2,
+and so Student C's metrics.py has real EpisodeResults to consume.
+9.3 Implementa(cid:415)on Checklist Against the Frozen Contract
+Before any module is considered done, it should be checked against these points, all of which come
+directly from the methodology:
+5. Every terminal is normalised (§6.1) — rate_norm, latency_norm, block_size_norm, and
+especially service_(cid:415)me_norm, since raw magnitudes spanning 10⁻³ to 10⁷ make the GP
+search space pathological.
+6. The accoun(cid:415)ng iden(cid:415)ty holds every episode (§4.3): generated == delivered +
+dropped_channel + dropped_overflow + expired + residual_at_end. This should be a unit
+test, not a comment, and residual_at_end always counts as not delivered.
+
+7. Fiber is capped at 200 Mbps, not 1000 Mbps (§2.1 note) — modelling the full physical
+capacity destroys the problem, since it makes fiber effec(cid:415)vely infinite against any tractable
+offered load.
+8. Only arrival_rate_per_s may move if G1 calibra(cid:415)on fails (§10.4) — every other parameter in
+config/default.yaml is locked once Gate G1 passes.
+9. A hand-wri(cid:425)en tree encoding the heuris(cid:415)c scores within 5% of the heuris(cid:415)c itself (§10.4,
+Gate G2) — if it does not, the GP interpreter is wrong and every subsequent number in the
+paper is meaningless.
+9.4 What "Done" Looks Like for Student A
+By the end of Day 6, Student A's four modules (channel.py, traffic.py, network.py, scenarios.py) plus
+their contribu(cid:415)on to config/default.yaml should let episode.py run a complete episode on any of the
+5 scenarios and return a valid EpisodeResult, with the accoun(cid:415)ng iden(cid:415)ty closing exactly on 100
+random episodes and both baselines behaving as the G1 gate requires: the heuris(cid:415)c scoring in [0.85,
+0.98] weighted PDR on normal and [0.25, 0.60] on cable_severed, and random performing far worse
+than the heuris(cid:415)c on every scenario. That result is what unblocks Student B's GP campaign and
+Student C's sta(cid:415)s(cid:415)cal analysis for the remainder of the 20-day schedule.
+

@@ -524,7 +524,7 @@ class GPController:
     def score(self, blk: Block, state: LinkState, t: float) -> float:
         """Return the service-order priority score for ``blk`` on a link.
 
-        Lower score == served earlier.  Used by the per-link queue to order
+        Higher score == served earlier.  Used by the per-link queue to order
         backlogged blocks (§4.1 priority ordering with GP-learned tie-break).
 
         Parameters
@@ -539,7 +539,7 @@ class GPController:
         Returns
         -------
         float
-            Sort key; lower values are served first.
+            Sort key; higher values are served first.
         """
         ctx = Ctx(blk=blk, st=state, t=t)
         return self.interpreter.evaluate(self.tree, ctx)
@@ -646,8 +646,9 @@ def configure_toolbox(
     # The inner tournament selects by fitness, the outer tournament penalises
     # tree size.  This applies parsimony pressure during parent selection
     # while NSGA-II handles survival.
+    toolbox.register("mating_select", tools.selTournamentDCD)
     toolbox.register(
-        "mating_select",
+        "parsimony_select",
         tools.selDoubleTournament,
         fitness_size=2,  # was 1.4, but DEAP requires int
         parsimony_size=1.4,

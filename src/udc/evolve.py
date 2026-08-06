@@ -24,6 +24,17 @@ logger = logging.getLogger(__name__)
 TRAINING_SCENARIOS = ["normal", "cable_severed", "acoustic_degraded"]
 
 
+def training_seeds_for_run(run_index: int, seeds_k: int = 3) -> List[int]:
+    """Return this run's fixed fitness seeds from the locked 1..500 pool."""
+    if run_index < 0 or seeds_k <= 0:
+        raise ValueError("run_index must be non-negative and seeds_k positive")
+    first_seed = 1 + run_index * seeds_k
+    seeds = list(range(first_seed, first_seed + seeds_k))
+    if seeds[-1] > 500:
+        raise ValueError("training evaluation seeds must remain within 1..500")
+    return seeds
+
+
 # Create DEAP Fitness & Individual types safely
 if not hasattr(creator, "FitnessMulti"):
     # Objective weights: max weighted_pdr (+1), min penalised_latency (-1), max critical_pdr (+1)
@@ -89,7 +100,9 @@ def run_one_evolution(
     random.seed(run_seed)
 
     # Fixed 3 seeds for fitness evaluation during this run
-    eval_seeds = [run_seed * 10 + i for i in range(seeds_k)]
+    eval_seeds = training_seeds_for_run(run_index, seeds_k)
+    if pop_size % 4 != 0:
+        raise ValueError("population size must be divisible by 4 for selTournamentDCD")
 
     pset = create_pset()
     toolbox = configure_toolbox(pset, config={"population_size": pop_size})
@@ -107,6 +120,9 @@ def run_one_evolution(
 
     for gen in range(1, generations + 1):
         # Mating selection: selDoubleTournament with parsimony pressure (§6.3)
+        # The methodology explicitly mandates DCD mating. The exact
+        # composition with double-tournament parsimony is pending approval,
+        # so parsimony is registered in the toolbox but not silently composed.
         offspring = toolbox.mating_select(pop, len(pop))
         offspring = [toolbox.clone(ind) for ind in offspring]
 
@@ -155,6 +171,8 @@ def run_one_evolution(
 
     return {
         "run_index": run_index,
+        "run_seed": run_seed,
+        "training_seeds": eval_seeds,
         "history": history,
         "pareto_front": pareto_data,
     }

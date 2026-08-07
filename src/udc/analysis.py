@@ -250,26 +250,48 @@ def reconstruct_controller(tree_str: str, defer_threshold: float = 0.0) -> GPCon
 # ===========================================================================
 
 def run_full_analysis(input_path: str = "results/logs/sample_experiment.json", out_dir: str = "results") -> Dict[str, Any]:
-    """Mode: sample -> Descriptive / convergence analysis for a single run."""
+    """Mode: sample -> Descriptive / convergence analysis for a single run.
+
+    Supports two convergence log schemas:
+    - §6.2 schema: weighted_pdr, penalised_latency_ms, critical_pdr  (from test fixtures & new run_evaluation.py)
+    - Legacy schema: fitness, latency, throughput, pdr  (from older generate_sample_data.py logs)
+    """
     records = load_records(input_path)
     records.sort(key=lambda r: r.get("generation", 0))
-    generations = [r["generation"] for r in records]
-    fitness = [r["fitness"] for r in records]
-    latency = [r["latency"] for r in records]
-    throughput = [r["throughput"] for r in records]
-    pdr = [r["pdr"] for r in records]
+    generations = [r.get("generation", 0) for r in records]
 
-    conv = fitness_convergence(fitness)
-    convergence_plot(generations, fitness, conv["converged_at"], out_path=f"{out_dir}/figures/fitness_convergence.png")
-    line_plot(generations, latency, "Generation", "Latency (ms)", "Latency vs Generation", out_path=f"{out_dir}/figures/latency_vs_generation.png")
-    multi_line_plot(generations, {"Throughput": throughput, "PDR (x100)": [p * 100 for p in pdr]}, "Generation", "Value", "Throughput & PDR vs Generation", out_path=f"{out_dir}/figures/throughput_pdr.png")
+    first = records[0] if records else {}
+    if "weighted_pdr" in first:
+        # §6.2 schema
+        w_pdr = [r.get("weighted_pdr", 0.0) for r in records]
+        lat   = [r.get("penalised_latency_ms", 0.0) for r in records]
+        c_pdr = [r.get("critical_pdr", 0.0) for r in records]
+        conv = fitness_convergence(w_pdr)
+        convergence_plot(generations, w_pdr, conv["converged_at"], out_path=f"{out_dir}/figures/weighted_pdr_convergence.png")
+        line_plot(generations, lat, "Generation", "Penalised Latency (ms)", "Latency vs Generation", out_path=f"{out_dir}/figures/latency_vs_generation.png")
+        line_plot(generations, c_pdr, "Generation", "Critical PDR", "Critical PDR vs Generation", out_path=f"{out_dir}/figures/critical_pdr_vs_generation.png")
+        summary = {
+            "weighted_pdr_convergence": conv,
+            "latency_ci95": summarize(records, "penalised_latency_ms"),
+            "critical_pdr_ci95": summarize(records, "critical_pdr"),
+        }
+    else:
+        # Legacy schema
+        fitness    = [r.get("fitness", 0.0) for r in records]
+        latency    = [r.get("latency", 0.0) for r in records]
+        throughput = [r.get("throughput", 0.0) for r in records]
+        pdr        = [r.get("pdr", 0.0) for r in records]
+        conv = fitness_convergence(fitness)
+        convergence_plot(generations, fitness, conv["converged_at"], out_path=f"{out_dir}/figures/fitness_convergence.png")
+        line_plot(generations, latency, "Generation", "Latency (ms)", "Latency vs Generation", out_path=f"{out_dir}/figures/latency_vs_generation.png")
+        multi_line_plot(generations, {"Throughput": throughput, "PDR (x100)": [p * 100 for p in pdr]}, "Generation", "Value", "Throughput & PDR vs Generation", out_path=f"{out_dir}/figures/throughput_pdr.png")
+        summary = {
+            "fitness_convergence": conv,
+            "latency_ci95": summarize(records, "latency"),
+            "throughput_ci95": summarize(records, "throughput"),
+            "pdr_ci95": summarize(records, "pdr"),
+        }
 
-    summary = {
-        "fitness_convergence": conv,
-        "latency_ci95": summarize(records, "latency"),
-        "throughput_ci95": summarize(records, "throughput"),
-        "pdr_ci95": summarize(records, "pdr"),
-    }
     os.makedirs(f"{out_dir}/statistics", exist_ok=True)
     with open(f"{out_dir}/statistics/summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)

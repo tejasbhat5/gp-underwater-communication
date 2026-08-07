@@ -1,0 +1,438 @@
+Corrected Methodology Specification
+1. EXECUTIVE SUMMARY
+1.1 What we are building
+A Genetic Programming engine that evolves interpretable, human-readable
+communication policies for an underwater data centre with three heterogeneous links (fiber,
+optical wireless, acoustic). A policy observes live channel state and block metadata, and
+decides three things:
+1. Which link carries each data block,
+2. In what order blocks are served (prioritisation),
+3. Whether to hold a block rather than transmit it now (deferral).
+The evolved policy is a small symbolic tree a human operator can read in under a minute.
+1.2 Why it matters
+Underwater data centres cannot be physically serviced on demand. When the fiber uplink is
+cut, the surviving capacity is a small fraction of the demand, and the controller must triage.
+Deep RL can learn such triage but produces a black box. For submerged infrastructure where
+an operator must justify a decision after an outage, an auditable policy is worth more than
+a marginally better opaque one. GP produces exactly that.
+1.3 Contribution claims (repositioned)
+Claim Strength Justification
+Link-agnostic per-link scoring
+Generalises across network sizes
+representation with strongly-typed GP for Medium–
+without retraining; few prior
+multi-modality underwater policy High
+applications in this domain
+evolution
+Multi-objective evolution over weighted
+Underexplored objective set for
+delivery, penalised latency, and critical- Medium
+UWSN/UDC policy
+class delivery
+We measure tree depth and size
+Interpretability as a first-class, distributions and report the
+High
+measured outcome (not asserted) accuracy–interpretability trade-off
+explicitly
+
+Claim Strength Justification
+Evaluation under acoustic-interference
+Framed as a stress scenario, not as a
+stress motivated by demonstrated UDC Medium
+defense system
+vulnerabilities
+1.4 Guaranteed minimum deliverable
+A reproducible comparison of GP-evolved policies against an expert heuristic and a random
+baseline across five degradation scenarios, with paired statistics and effect sizes. This is a
+complete result whether GP wins or loses.
+2. PROBLEM STATEMENT
+2.1 The three links
+Modem Degradation
+Link Rate Distance Propagation Loss SNR
+latency sensitivity
+200 40
+Fiber 20 km 0.10 ms 1.0 ms 0.001 Low
+Mbps dB
+Optical 100 25
+50 m 0.22 µs 5.0 ms 0.02 Medium
+wireless Mbps dB
+0.05 15
+Acoustic 300 m 200 ms 50 ms 0.08 High
+Mbps dB
+Note on fiber rate. 200 Mbps is the modelled per-rack share of the shore uplink, not the
+physical fiber capacity. This is stated explicitly in the paper. Modelling the full 1000 Mbps
+makes fiber effectively infinite against any tractable offered load and destroys the problem
+(this was defect D1 in v1.0).
+Note on latency. Propagation is derived as distance / v, where v = 2×10⁸ m/s (fiber), 2.25×10⁸
+m/s (optical), 1500 m/s (acoustic). Modem latency is a separate, separately-named term. Total
+block latency is:
+latency = propagation + modem + queueing_wait + size_bytes × 8 / rate_bps
+The final term — serialisation — is what makes acoustic painful for large blocks and is the
+physical mechanism the whole paper depends on.
+2.2 The traffic
+We model data blocks, not fixed-size packets. Heterogeneous block size is what creates the
+interesting policy space.
+
+Type Size Priority Acoustic service time
+EMERGENCY 2 KB CRITICAL (0) 0.3 s ✓
+CONTROL 10 KB HIGH (1) 1.6 s ✓
+SENSOR 50 KB LOW (3) 8 s (marginal)
+TELEMETRY 500 KB MEDIUM (2) 80 s ✗ expires
+STORAGE 20 MB MEDIUM (2) 3200 s ✗ hopeless
+traffic:
+arrival_rate_per_s: 20 # Poisson
+mix: {SENSOR: 0.60, CONTROL: 0.15, TELEMETRY: 0.15, STORAGE: 0.05,
+EMERGENCY: 0.05}
+size_std_fraction: 0.2 # lognormal around the mean above
+ttl_s: {mean: 30, std: 10, min: 5}
+2.3 Why this parameterisation creates a real problem
+Offered
+Condition Available capacity ρ What the policy must do
+load
+Normal 300 Mbps ~177 Mbps 0.59 Little; both methods do well
+Triage: shed or defer STORAGE,
+Fiber severed 100 Mbps ~177 Mbps 1.77
+protect CRITICAL
+Acoustic
+~300 Mbps ~177 Mbps 0.59 Minor rebalancing
+degraded
+Acoustic Avoid acoustic for anything time-
+~300 Mbps ~177 Mbps 0.59
+jamming critical
+100 Mbps, acoustic
+Compound ~177 Mbps 1.77 Hardest case
+crippled
+The cable_severed and compound scenarios are where the paper lives. The correct policy
+there is not obvious, and the heuristic in §8 does not find it.
+2.4 Research questions (RQ4 deleted)
+
+ RQ1. Do GP-evolved policies achieve statistically detectable improvement in
+weighted delivery ratio over an expert heuristic on held-out degradation scenarios,
+and is the effect size practically meaningful (Cliff's δ ≥ 0.33)?
+ RQ2. What is the trade-off between policy performance and policy size? We report
+the distribution of depth and node count, not an asserted threshold.
+ RQ3. Do policies evolved on three training scenarios retain ≥80% of their training-
+scenario advantage on two unseen failure types?
+3. RELATED WORK — VERIFIED SOURCES ONLY
+Standing rule: every citation has its PDF in /refs. No PDF, no citation.
+3.1 Verified and in use
+Need to upload paper in zip and prepare table for Literature study
+3.2 Removed — could not be located in any database
+Quarry et al. (2021) · Budgetty et al. (2021) · Giancatorino et al. (2015) · MacKenzie et al.
+(2020) · Sobolev et al. (2014) Wrong / Hallucination paper
+Every parameter that depended on these must be re-sourced or declared as a stated
+modelling assumption rather than a literature-calibrated value. Honesty here costs nothing;
+the reverse costs the paper.
+3.3 Positioning statement
+Prepare after the literature conducted
+4. ARCHITECTURE
+4.1 Frozen interface contract (locked Day 2)
+This is what lets three people work in parallel. After Day 2 these signatures do not change.
+# contract.py
+from typing import Protocol, Optional
+from dataclasses import dataclass
+from enum import IntEnum
+class Priority(IntEnum):
+CRITICAL = 0; HIGH = 1; MEDIUM = 2; LOW = 3
+
+@dataclass(frozen=True)
+class LinkState:
+link_id: str
+rate_bps: float # 0.0 if severed
+latency_ms: float # propagation + modem
+loss_rate: float
+snr_db: float
+available: bool
+queue_bytes: float
+queue_depth: int
+@dataclass(frozen=True)
+class Block:
+block_id: str
+btype: str
+priority: Priority
+size_bytes: float
+creation_time: float
+ttl_s: float
+HOLD = None
+class Controller(Protocol):
+def decide(self, blk: Block, states: dict[str, LinkState], t: float) -> Optional[str]:
+"""Return a link_id, or HOLD (None) to keep the block in ingress."""
+def score(self, blk: Block, state: LinkState, t: float) -> float:
+"""Used as the service-order key inside each link queue."""
+
+@dataclass(frozen=True)
+class EpisodeResult:
+# objectives
+weighted_pdr: float
+penalised_latency_ms: float
+critical_pdr: float
+# diagnostics
+jfi: float
+expiry_rate: float
+overflow_rate: float
+hold_rate: float
+throughput_bps: float
+mean_queue_bytes: float
+Ownership: Tejas owns everything producing LinkState. Sumedha owns everything
+implementing Controller. Stavina owns everything consuming Episode Result. Nobody reads
+anyone else's internals.
+4.2 Per-link scoring model
+The GP tree is a scoring function, not a link selector. This is the representational
+contribution: the same tree works on 3 links or 30 without retraining.
+def decide(self, blk, states, t):
+scores = {lid: self.interp.evaluate(self.tree, Ctx(blk, st, t))
+for lid, st in states.items() if st.available}
+if not scores:
+return HOLD
+best = max(scores, key=scores.get)
+return best if scores[best] >= self.defer_threshold else HOLD
+The same score is reused as the priority-queue key inside each link. One evolved function
+therefore drives all three decisions — selection, ordering, and deferral. This is what makes
+§1.1's three claims true rather than aspirational. (In v1.0 the architecture supported only
+selection; defect D3.)
+4.3 Anti-gaming: the accounting identity
+
+Deferral creates an obvious exploit — hold everything, drop nothing, claim a perfect delivery
+ratio. This is closed by asserting, every episode:
+assert generated == delivered + dropped_channel + dropped_overflow + expired +
+residual_at_end
+and counting residual_at_end as not delivered. Held blocks are failures unless they
+eventually arrive. Make this a unit test, not a comment.
+5. CHANNEL MODEL
+Parameterised stochastic abstraction; BELLHOP is future work and is declared as such.
+baseline → + Gaussian noise → degradation multiplier → failure events → LinkState
+Effective parameters at each timestep:
+rate_eff = max(0, rate_base · (1 − D·S_rate) + N(0, σ_rate))
+lat_eff = max(0, lat_base · (1 + D·S_lat) + N(0, σ_lat))
+loss_eff = clip(0, 1, loss_base + D·S_loss·(1 − loss_base) + N(0, σ_loss))
+snr_eff = max(0, snr_base · (1 − D·S_snr) + N(0, σ_snr))
+where D ∈ [0,1] is the global degradation knob and S_x the per-link sensitivity.
+Acoustic jamming (a FailureEvent subclass, active when jamming_active):
+snr_jam = max(0, snr_acoustic − I_jam_db)
+loss_jam = min(1, loss_acoustic + 0.4 · I_jam_db / I_max)
+with I_jam_db ∈ [20, 60] SNR penalty, I_max = 60. Modelled as communication
+degradation, explicitly not as the disk-level resonance attack of Sheldon et al. State this
+distinction in the paper.
+6. GP CONTROLLER
+6.1 Primitive set (strongly typed)
+Terminals → float:
+rate_norm # rate_bps / 200e6, dimensionless
+latency_norm # latency_ms / 200.0
+loss_rate
+snr_norm # snr_db / 40.0
+queue_bytes_norm # queue_bytes / capacity
+
+block_size_norm # size_bytes / 20e6
+priority_norm # (3 − priority) / 3 → CRITICAL = 1.0
+ttl_frac # ttl_remaining / ttl_original
+service_time_norm # (size_bytes·8 / rate_bps) / ttl_remaining ← KEY FEATURE
+ephemeral constants ∈ [−1, 1]
+Terminals → bool:
+is_available
+is_congested # queue_bytes > 0.7 · capacity
+is_critical # priority == CRITICAL
+will_expire # service_time > ttl_remaining
+float, float → float: add, sub, mul, protected_div, max, min
+bool, bool → bool: and_, or_, not_
+float,float → bool: gt, lt
+bool,float,float → float: if_then_else
+Normalise every terminal. Raw magnitudes spanning 10⁻³ to 10⁷ make the search space
+pathological. service_time_norm and will_expire are the features that let GP discover the
+paper's key insight — do not send a 20 MB block over acoustic — and are the main reason to
+expect it to beat the heuristic.
+6.2 Objectives
+# Objective Direction Definition
+Σ w·delivered / Σ w·generated, w = {CRITICAL 8,
+O1 Weighted PDR max
+HIGH 4, MEDIUM 2, LOW 1}
+Penalised mean Mean over all blocks; undelivered blocks contribute their
+O2 min
+latency full TTL
+CRITICAL-class
+O3 max Delivery ratio restricted to CRITICAL blocks
+PDR
+6.3 Evolution configuration
+
+population_size: 48 # MUST be divisible by 4 — selTournamentDCD asserts this
+generations: 40
+evaluation_seeds_K: 3
+crossover_probability: 0.7
+mutation_probability: 0.2
+max_tree_depth: 6
+selection: selNSGA2
+mating_selection: selTournamentDCD
+parsimony: selDoubleTournament(fitness_size=1.4, parsimony_size=1.4, fitness_first=True)
+elite_size: 0 # NSGA-II is already (μ+λ) elitist
+independent_runs: 20
+run_seed: 1000 + run_index # NOT a single fixed seed for all runs
+6.4 Fitness evaluation
+Each individual is evaluated on K = 3 seeds × 3 training scenarios = 9 episodes; fitness is
+the element-wise mean. The 3 seeds are fixed within a run for comparability and differ across
+runs.
+7. BASELINES
+7.1 Expert heuristic — frozen before any GP run
+StaticPriorityHeuristic.decide(blk, states, t):
+R1 If no link is available → HOLD
+R2 CRITICAL → fiber if available, else optical, else acoustic
+R3 HIGH → fiber if not congested, else optical, else acoustic
+R4 MEDIUM/LOW→ least-loaded of {fiber, optical} by queue_bytes;
+acoustic only if both are unavailable
+R5 Fallback → highest-SNR available link
+score(blk, state) = priority_weight(blk) # priority-ordered service
+This heuristic is deliberately competent and deliberately blind in one respect: it never
+compares block size against link service time. It will happily queue a 20 MB block on
+acoustic. That is a realistic engineering omission, not a strawman — but it must be
+documented as the specific gap GP might exploit, so reviewers can judge fairness for
+themselves.
+
+Written and committed to git before the first GP run. The commit hash goes in the paper.
+7.2 Random baseline
+Uniform choice among available links. Sanity floor: random ≪ heuristic must hold on every
+scenario, or the simulator is broken.
+8. SCENARIOS (5, reduced from 7)
+Training (GP sees these):
+Name Knobs
+normal D = 0.0
+cable_severed fiber severed at t = 0, D = 0.3
+acoustic_degraded acoustic SNR degradation 0.7 ramped over episode, D = 0.6
+Held out (GP never sees these):
+Name Knobs
+acoustic_jamming jamming active, I = 40 dB penalty, D = 0.2
+compound_failure fiber severed + acoustic SNR degradation 0.5, D = 0.4
+9. EXPERIMENTAL PROTOCOL
+9.1 Seed discipline
+Pool Seeds Use
+Training 1–500 Fitness evaluation during evolution
+Validation 501–600 Tree selection only
+Test 900–919 (20 seeds) Final comparison. Locked Day 6. Opened Day 13.
+The test seeds are written to results/test_seeds.json on Day 6 and not executed until Day 13.
+9.2 Tree selection rule — declared in advance
+From each of the 20 runs, select exactly one tree:
+On the validation seeds only, normalise each objective to [0,1] across the run's Pareto front,
+and select the individual minimising Euclidean distance to the ideal point (1, 0, 1). Ties
+broken by smaller node count.
+This yields 20 GP values per scenario per objective.
+9.3 Statistical analysis
+
+Primary test. The heuristic is deterministic, so it produces one value per seed, not a
+distribution over runs. Comparison is therefore seed-paired:
+ For each test seed s: d_s = GP_run_i(s) − Heuristic(s)
+ Wilcoxon signed-rank on the 20 paired differences, per scenario, per objective
+ Effect size: Cliff's δ with bootstrap 95% CI
+ Multiplicity: Holm–Bonferroni over the declared family = 5 scenarios × 3 objectives
+= 15 tests
+ Report: mean ± SD (n = 20), bootstrap 95% CI, and box plots for every cell
+Hypotheses:
+ID Statement Success criterion If it fails
+GP beats heuristic on Holm-adjusted p < 0.05 and δ ≥ "detectable but practically
+H1
+weighted PDR 0.33 on ≥ 2 of 5 scenarios marginal," reported as such
+Report depth and node-count
+Report the accuracy–size
+H2 Policies are compact distributions over the 20 selected
+trade-off; do not hide it
+trees
+Held-out advantage ≥ 80% of "policies are scenario-
+H3 Policies generalise
+training-scenario advantage specific" — a real finding
+Reproducibility. Every number in the paper traces to a JSON log. reproduce.sh regenerates
+every figure from seed.
+10. IMPLEMENTATION — 20 DAYS
+10.1 Codebase (12 files, reduced from ~50)
+udc-gp/
+├── config/default.yaml
+├── refs/ # every cited PDF lives here
+├── src/udc/
+│ ├── contract.py # §4.1 — FROZEN DAY 2
+│ ├── channel.py # channel model + failure chain + jamming
+│ ├── scenarios.py # 5 presets
+│ ├── network.py # links, priority queues, byte-budget service
+│ ├── traffic.py # Poisson block generator
+
+│ ├── episode.py # EpisodeRunner → EpisodeResult
+│ ├── metrics.py # pure functions + accounting identity
+│ ├── gp.py # primitives, interpreter, GPController
+│ ├── evolve.py # DEAP NSGA-II + ProcessPoolExecutor
+│ ├── baselines.py # heuristic + random
+│ └── analysis.py # selection rule, Wilcoxon, Cliff's δ, plots
+├── tests/ # one per module
+└── reproduce.sh
+10.2 Byte-budget service loop (the D2 fix)
+budget = link.rate_bps / 8.0 * timestep_s
+while budget > 0 and link.queue:
+blk = link.queue.peek() # ordered by controller.score()
+need = blk.size_bytes - blk.bytes_sent
+if need <= budget:
+link.complete(blk); budget -= need
+else:
+blk.bytes_sent += budget; budget = 0
+10.3 Parallelism
+Parallelise at run level — 20 independent evolutions across 20 workers. Embarrassingly
+parallel, no shared state, trivially reproducible.
+with ProcessPoolExecutor(max_workers=20) as ex:
+fronts = list(ex.map(run_one_evolution, range(20)))
+Budget: 20 runs × 40 gen × 48 pop × 9 episodes ≈ 346k episodes. Estimated wall time on a
+32-core machine: 20–45 minutes. Compute is not the constraint on this project; correctness
+is.
+10.4 Schedule and gates
+Days Work Gate
+Apply this spec. Freeze contract.py. Purge G0 — supervisor signs off. No code
+1–2
+unverified citations. before G0.
+
+Days Work Gate
+Channel, network, traffic, scenarios, both
+3–6 G1 — calibration (below)
+baselines, unit tests. Lock test seeds.
+Primitives, interpreter, DEAP toolbox, NSGA-
+7–8 G2 — pipeline correctness (below)
+II loop, smoke run
+G3 — hypervolume plateau in
+9–12 20-run campaign; convergence diagnostics
+≥15/20 runs; duplicates < 20%
+13– Selection rule → 20 trees; held-out evaluation; G4 — supervisor confirms no test
+15 statistics; tree translations data was inspected before selection
+16– Paper: Methods, Results, Intro, Related Work,
+—
+19 Discussion, 6 figures
+Red Team: every number to a log, every
+Submit only after supervisor
+20 citation to a PDF, every claim to a test. Freeze,
+approval
+tag v1.0.
+G1 — calibration gate. On the 20 test seeds, all must hold:
+ normal: heuristic weighted PDR ∈ [0.85, 0.98]
+ cable_severed: heuristic weighted PDR ∈ [0.25, 0.60]
+ random ≪ heuristic on every scenario
+ accounting identity closes exactly on 100 random episodes
+If G1 fails, adjust arrival_rate_per_s only, then re-lock. Change nothing else.
+G2 — pipeline correctness. A hand-written tree encoding the heuristic's logic must score
+within 5% of the heuristic itself. If it does not, the interpreter is wrong and every subsequent
+number is meaningless.
+11. LIMITATIONS (stated up front, not buried)
+Limitation Honest impact
+Analytical channel model, Gaussian Policies may exploit simplified degradation structure.
+degradation BELLHOP is future work.
+Fiber modelled as a 200 Mbps per- A modelling choice for tractability, stated explicitly.
+rack share Results are relative, not absolute.
+
+Limitation Honest impact
+Magnetic induction and satellite excluded with stated
+Three modalities only
+rationale.
+Frozen before GP ran (commit hash in paper). No DRL
+Single expert heuristic baseline
+comparison within the time budget.
+No physical deployment Simulation-to-reality gap unquantified.
+Acoustic jamming is Sheldon et al. model physical HDD resonance.
+communication-level Different mechanism; stated.
+No hyperparameter sweep Standard GP defaults used. Declared.
+Several v1.0 parameters were not Re-declared as modelling assumptions rather than
+literature-traceable calibrated values.
+12. IF GP LOSES
+GP-evolved policies match expert heuristic performance while being discovered
+automatically rather than hand-engineered, at comparable interpretability.
+This is publishable. Knowing when evolutionary search does not beat a good heuristic is a
+real contribution to the EC literature.
+Binding rule: a negative result appears in the abstract, not only the discussion.
+

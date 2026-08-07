@@ -155,6 +155,10 @@ def run_full_analysis(
     """Descriptive / convergence analysis for a single run."""
     records = load_records(input_path)
     records.sort(key=lambda r: r.get("generation", 0))
+    for record in records:
+        record.setdefault("weighted_pdr", record.get("fitness", 0.0))
+        record.setdefault("penalised_latency_ms", record.get("latency", 0.0))
+        record.setdefault("critical_pdr", record.get("pdr", 0.0))
 
     generations = [r["generation"] for r in records]
     weighted_pdr = [r["weighted_pdr"] for r in records]

@@ -874,5 +874,6 @@ class TestToolboxConfiguration:
         pop = [toolbox.individual() for _ in range(20)]
         for ind in pop:
             ind.fitness.values = (0.5, 100.0, 0.8)
-        parents = toolbox.mating_select(pop, k=10)
-        assert len(parents) == 10
+        pop = toolbox.select(pop, len(pop))
+        parents = toolbox.mating_select(pop, k=12)
+        assert len(parents) == 12

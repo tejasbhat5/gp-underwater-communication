@@ -14,12 +14,15 @@ from __future__ import annotations
 import sys
 import traceback
 from pathlib import Path
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.udc.contract import Block, BlockType, Priority, LinkState, HOLD
 from src.udc.network import Network, SimulationState, _QueueEntry
 from src.udc.scenarios import ScenarioRegistry
+from src.udc.baselines import StaticPriorityHeuristic
+from src.udc.evolve import training_seeds_for_run
 
 
 def _section(title: str) -> None:
@@ -147,19 +150,19 @@ def test_priority_queue_ordering() -> None:
         score = ctrl.score(blk, ls["fiber"], 0.0)
         net._insert_sorted("fiber", blk, score)
 
-    # The queue must be sorted: smallest first.
+    # The queue must be sorted by descending score: largest first.
     q = net._link_queues["fiber"]
     assert len(q) == 3
-    assert q[0].block.block_id == "T000001", \
-        f"Expected T000001 first, got {q[0].block.block_id}"
+    assert q[0].block.block_id == "T000003", \
+        f"Expected T000003 first, got {q[0].block.block_id}"
     assert q[1].block.block_id == "T000002"
-    assert q[2].block.block_id == "T000003"
-    print("  OK  Queue sorted by score (size): small, medium, large")
+    assert q[2].block.block_id == "T000001"
+    print("  OK  Queue sorted by score (size): large, medium, small")
 
-    # Promote the first block — must be the smallest (lowest score).
+    # Promote the first block: the largest score is highest priority.
     net._promote_if_idle("fiber")
-    assert net._in_flight["fiber"].block.block_id == "T000001"
-    print("  OK  Promoted block is the lowest-score (smallest)")
+    assert net._in_flight["fiber"].block.block_id == "T000003"
+    print("  OK  Promoted block is the highest-score (largest)")
     print("Priority queue ordering verified.")
 
 
@@ -187,6 +190,30 @@ def test_priority_queue_stable_tiebreak() -> None:
     assert [e.block.block_id for e in q] == ["T000001", "T000002", "T000003"]
     print("  OK  Equal scores preserve insertion order (stable)")
     print("Stable tie-breaking verified.")
+
+
+def test_static_heuristic_serves_critical_before_low() -> None:
+    """Positive heuristic weights must produce CRITICAL-first service."""
+    net = Network(seed=42)
+    net.select_scenario("normal")
+    net.reset()
+    ctrl = StaticPriorityHeuristic()
+    low = _make_block("LOW", size=1_000, priority=Priority.LOW)
+    critical = _make_block("CRITICAL", size=1_000, priority=Priority.CRITICAL)
+    state = net._channels.update(D=0.0)["fiber"]
+    for block in (low, critical):
+        net._channels.enqueue("fiber", block.size_bytes)
+        net._insert_sorted("fiber", block, ctrl.score(block, state, 0.0))
+    net._promote_if_idle("fiber")
+    assert net._in_flight["fiber"].block == critical
+
+
+def test_training_seed_pool_is_locked_and_run_specific() -> None:
+    assert training_seeds_for_run(0) == [1, 2, 3]
+    assert training_seeds_for_run(19) == [58, 59, 60]
+    assert set(training_seeds_for_run(0)).isdisjoint(training_seeds_for_run(1))
+    with pytest.raises(ValueError):
+        training_seeds_for_run(166)
 
 
 # ---------------------------------------------------------------------------
@@ -413,6 +440,47 @@ def test_regression_byte_budget() -> None:
     assert len(s1.delivered) == 0, "Should not deliver in 1 step"
     print("  OK  1 MB block still in-flight after 1 step (byte-budget)")
     print("Byte-budget service regression verified.")
+
+
+def test_propagation_modem_latency_delays_delivery() -> None:
+    """Serialisation completion must not imply immediate delivery."""
+    net = Network(seed=42)
+    net.select_scenario("normal")
+    net.reset()
+    ctrl = _AlwaysFiberController()
+    blk = _make_block("LATENCY", size=1_000, priority=Priority.CRITICAL)
+    net._channels.enqueue("fiber", blk.size_bytes)
+    ls = net._channels.update(D=0.0)
+    net._insert_sorted("fiber", blk, ctrl.score(blk, ls["fiber"], 0.0))
+    net._promote_if_idle("fiber")
+
+    first = net.step(ctrl)
+    assert blk not in first.delivered
+    assert any(item.block == blk for item in net._in_transit)
+    net._in_transit[0].lost = False
+
+    second = net.step(ctrl)
+    assert blk in second.delivered
+
+
+def test_in_transit_deadline_expiry() -> None:
+    """A block whose propagation arrival misses its deadline must expire."""
+    net = Network(seed=42)
+    net.select_scenario("normal")
+    net.reset()
+    ctrl = _AlwaysFiberController()
+    blk = _make_block(
+        "TRANSIT_EXPIRY", size=1_000, priority=Priority.CRITICAL,
+        deadline=0.0005, ttl=0.0005,
+    )
+    net._channels.enqueue("fiber", blk.size_bytes)
+    ls = net._channels.update(D=0.0)
+    net._insert_sorted("fiber", blk, ctrl.score(blk, ls["fiber"], 0.0))
+    net._promote_if_idle("fiber")
+
+    state = net.step(ctrl)
+    assert blk in state.expired
+    assert blk not in state.delivered
 
 
 def test_regression_reset() -> None:

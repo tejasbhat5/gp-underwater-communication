@@ -40,6 +40,7 @@ from .baselines import StaticPriorityHeuristic
 from .episode import EpisodeRunner
 from .gp import GPController, create_pset
 from .metrics import critical_pdr, penalised_latency, weighted_pdr
+from .evolve import TRAINING_SCENARIOS
 
 # Canonical test scenarios and objectives (§9.3 declared family)
 SCENARIOS  = ["normal", "cable_severed", "acoustic_degraded",
@@ -116,12 +117,54 @@ def reconstruct_controller(
     return GPController(tree=tree, pset=pset, defer_threshold=defer_threshold)
 
 
+def select_run_policies(
+    runs: List[Dict[str, Any]],
+    validation_seeds: List[int],
+    config_path: str = "config/default.yaml",
+) -> List[Dict[str, Any]]:
+    """Select one policy per run using validation data only (§9.2)."""
+    if not validation_seeds or any(seed < 501 or seed > 600 for seed in validation_seeds):
+        raise ValueError("validation seeds must be within 501..600")
+
+    runner = EpisodeRunner(config_path=config_path)
+    selected: List[Dict[str, Any]] = []
+    for run in sorted(runs, key=lambda item: item.get("run_index", 0)):
+        validated_front: List[Dict[str, Any]] = []
+        for ind in run.get("pareto_front", []):
+            if "str" not in ind:
+                continue
+            controller = reconstruct_controller(ind["str"])
+            totals = [0.0, 0.0, 0.0]
+            count = 0
+            for seed in validation_seeds:
+                for scenario in TRAINING_SCENARIOS:
+                    result, _ = runner.run_episode(controller, scenario, seed)
+                    totals[0] += result.weighted_pdr
+                    totals[1] += result.penalised_latency_ms
+                    totals[2] += result.critical_pdr
+                    count += 1
+            candidate = dict(ind)
+            candidate["training_fitness"] = ind.get("fitness")
+            candidate["fitness"] = [value / count for value in totals]
+            validated_front.append(candidate)
+        if not validated_front:
+            raise ValueError(f"run {run.get('run_index')} has no valid Pareto individuals")
+        selected.append({
+            "run_index": run.get("run_index"),
+            "validation_seeds": list(validation_seeds),
+            "policy": select_best_tree_from_pareto(validated_front),
+        })
+    return selected
+
+
 def run_evaluation(
     campaign_path: str,
     seeds_path: str = "results/test_seeds.json",
     out_dir: str = "results",
     scenarios: Optional[List[str]] = None,
     n_seeds: Optional[int] = None,
+    validation_seeds: Optional[List[int]] = None,
+    config_path: str = "config/default.yaml",
 ) -> Dict[str, Any]:
     """Full Student C evaluation pipeline (§9.2 + §9.3 setup).
 
@@ -154,31 +197,33 @@ def run_evaluation(
     print(f"  {len(runs)} run(s) loaded.")
 
     # ---- 2. Select best tree (§9.2) ----------------------------------------
-    pool = pool_pareto_front(runs)
-    if not pool:
+    if not pool_pareto_front(runs):
         raise ValueError(
             "No Pareto-front individuals found in campaign file. "
             "Check that evolve.py completed successfully."
         )
-    print(f"  Pareto pool size (across all runs): {len(pool)} individuals.")
-    best = select_best_tree_from_pareto(pool)
-    print(
-        f"  Best tree selected: nodes={best['nodes']}, "
-        f"fitness={[round(f, 4) for f in best['fitness']]}"
-    )
-    print(f"  Tree: {best['str']}")
+    if validation_seeds is None:
+        validation_seeds = list(range(501, 601))
+    selected = select_run_policies(runs, validation_seeds, config_path)
+    print(f"  Selected {len(selected)} policy/policies independently on validation data.")
 
-    # ---- 3. Reconstruct GP controller --------------------------------------
-    gp_controller = reconstruct_controller(best["str"])
-    heuristic     = StaticPriorityHeuristic()
-    runner        = EpisodeRunner()
+    heuristic = StaticPriorityHeuristic()
+    runner = EpisodeRunner(config_path=config_path)
 
     # ---- 3. Load test seeds ------------------------------------------------
     with open(seeds_path, "r", encoding="utf-8") as f:
         seeds: List[int] = json.load(f)
     if n_seeds is not None:
         seeds = seeds[:n_seeds]
-        print(f"  Quick mode: using first {n_seeds} of {n_seeds + (len(seeds) - n_seeds)} seeds.")
+        selected = selected[:n_seeds]
+        if len(seeds) != n_seeds or len(selected) != n_seeds:
+            raise ValueError("quick evaluation requires one run per requested test seed")
+    else:
+        expected_test_seeds = list(range(900, 920))
+        if seeds != expected_test_seeds:
+            raise ValueError("production evaluation requires locked test seeds 900..919")
+        if len(selected) != 20:
+            raise ValueError("production evaluation requires exactly 20 selected policies")
     print(f"  Evaluating on {len(seeds)} test seeds × {len(scenarios)} scenarios ...")
 
     # ---- 5. Run all episodes ------------------------------------------------
@@ -190,7 +235,8 @@ def run_evaluation(
     }
 
     for scenario in scenarios:
-        for seed in seeds:
+        for seed, selection in zip(seeds, selected):
+            gp_controller = reconstruct_controller(selection["policy"]["str"])
             # GP controller
             _, gp_blocks = runner.run_episode(gp_controller, scenario, seed)
             # Heuristic baseline
@@ -208,7 +254,17 @@ def run_evaluation(
             )
 
     # ---- 6. Write per_seed_results.json ------------------------------------
-    out = {"seeds": seeds, "gp": gp_by_seed, "heuristic": h_by_seed}
+    out = {
+        "seeds": seeds,
+        "policy_runs": [item["run_index"] for item in selected],
+        "evaluation_pairs": [
+            {"run_index": item["run_index"], "test_seed": seed}
+            for seed, item in zip(seeds, selected)
+        ],
+        "selected_policies": selected,
+        "gp": gp_by_seed,
+        "heuristic": h_by_seed,
+    }
     os.makedirs(f"{out_dir}/logs", exist_ok=True)
     out_path = f"{out_dir}/logs/per_seed_results.json"
     with open(out_path, "w", encoding="utf-8") as f:
@@ -224,9 +280,10 @@ def run_evaluation(
         records = [
             {
                 "generation": h["generation"],
-                "weighted_pdr": h.get("best_weighted_pdr", 0.0),
-                "penalised_latency_ms": h.get("best_latency_ms", 0.0),
-                "critical_pdr": h.get("best_critical_pdr", 0.0),
+                "fitness": h.get("best_weighted_pdr", 0.0),
+                "latency": h.get("best_latency_ms", 0.0),
+                "throughput": h.get("best_throughput_mbps", 0.0),
+                "pdr": h.get("best_critical_pdr", 0.0),
             }
             for h in history
         ]

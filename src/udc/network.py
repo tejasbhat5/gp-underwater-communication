@@ -30,7 +30,7 @@ Simulation flow (§10.2)::
 The GP controller is NOT implemented here.  ``network.py`` only calls the
 ``Controller`` protocol defined in :mod:`udc.contract`.
 
-Per-link queues are ordered by ``Controller.score()`` (lower score = earlier
+Per-link queues are ordered by ``Controller.score()`` (higher score = earlier
 service), not FIFO.  When scores are equal, insertion order is preserved
 (stable sort).
 
@@ -132,6 +132,15 @@ class _InFlight:
     remaining_bytes: float
 
 
+@dataclass
+class _InTransit:
+    """A serialised block waiting for propagation/modem delay to elapse."""
+
+    block: Block
+    delivery_time: float
+    lost: bool
+
+
 # ---------------------------------------------------------------------------
 # Priority-ordered queue entry
 # ---------------------------------------------------------------------------
@@ -141,7 +150,7 @@ class _InFlight:
 class _QueueEntry:
     """A block waiting in a per-link priority queue.
 
-    The queue is kept sorted by ``(score, seq)`` so that the lowest score
+    The queue is kept sorted by descending score so that the highest score
     is served first and ties are broken by insertion order (stable).
 
     Attributes
@@ -149,7 +158,7 @@ class _QueueEntry:
     block : Block
         The queued block.
     score : float
-        Controller-assigned service-order score (lower = earlier service).
+        Controller-assigned service-order score (higher = earlier service).
     seq : int
         Monotonic insertion counter for stable tie-breaking.
     """
@@ -159,9 +168,9 @@ class _QueueEntry:
     seq: int
 
     def __lt__(self, other: _QueueEntry) -> bool:
-        """Order by score, then by insertion sequence (stable)."""
+        """Order by descending score, then insertion sequence (stable)."""
         if self.score != other.score:
-            return self.score < other.score
+            return self.score > other.score
         return self.seq < other.seq
 
 
@@ -181,7 +190,7 @@ class Network:
     kept sorted by ``Controller.score()``) plus at most one in-flight block.
     When a block is accepted onto a link, ``Controller.score()`` is called
     and the block is inserted in score order.  When the link is idle the
-    highest-priority (lowest-score) entry is promoted to in-flight.  When an
+    highest-priority (highest-score) entry is promoted to in-flight.  When an
     in-flight block finishes, the next queued entry (if any) is automatically
     promoted, so queued blocks are never lost after the first transmission.
     """
@@ -241,6 +250,7 @@ class Network:
         self._in_flight: dict[str, Optional[_InFlight]] = {
             lid: None for lid in self._channels.link_ids
         }
+        self._in_transit: list[_InTransit] = []
 
         # Backlog of blocks awaiting a routing decision, ordered by arrival.
         self._backlog: list[Block] = []
@@ -316,6 +326,7 @@ class Network:
         for lid in self._channels.link_ids:
             self._link_queues[lid].clear()
             self._in_flight[lid] = None
+        self._in_transit.clear()
         self._seq_counter = 0
         self._step_index = 0
         logger.debug("Network reset to t=0")
@@ -326,7 +337,7 @@ class Network:
         """Insert ``blk`` into ``link_id``'s queue in priority order.
 
         Uses :func:`bisect.insort` on the sorted ``list[_QueueEntry]`` so
-        that index 0 is always the highest-priority (lowest-score) block.
+        that index 0 is always the highest-priority (highest-score) block.
         Ties are broken by the monotonic ``seq`` counter (stable ordering).
         """
         entry = _QueueEntry(block=blk, score=score, seq=self._seq_counter)
@@ -338,14 +349,14 @@ class Network:
 
         Called after a successful enqueue and after an in-flight block
         finishes, so that queued blocks are never stranded once the link
-        becomes idle.  The block with the lowest score (highest priority)
+        becomes idle.  The block with the highest score (highest priority)
         is always promoted first.
         """
         if self._in_flight[link_id] is not None:
             return
         q = self._link_queues[link_id]
         if q:
-            entry = q.pop(0)  # index 0 == lowest score == highest priority
+            entry = q.pop(0)  # index 0 == highest score == highest priority
 
             # Queue normally stores scored entries, but allow direct Block insertion
             # for testing/manual injection.
@@ -492,20 +503,26 @@ class Network:
             # block carries over to the next queued block.  Without this,
             # high-rate links (e.g. fiber at 200 Mbps) waste most of their
             # budget when small blocks finish mid-step.
-            budget = ls.rate_bps / 8.0 * dt
-            while budget > 0.0:
+            rate_bytes_s = ls.rate_bps / 8.0
+            remaining_step = dt
+            elapsed = 0.0
+            while remaining_step > 0.0 and rate_bytes_s > 0.0:
                 inflight = self._in_flight[lid]
                 if inflight is None:
                     break
-                inflight.remaining_bytes -= budget
-                if inflight.remaining_bytes <= 0.0:
+                time_needed = inflight.remaining_bytes / rate_bytes_s
+                if time_needed <= remaining_step:
+                    completion_time = self._t + elapsed + time_needed
+                    remaining_step -= time_needed
+                    elapsed += time_needed
                     # Block fully serialised — carry over surplus budget.
-                    budget = -inflight.remaining_bytes
-                    # Apply channel loss.
-                    if self._rng.random() < ls.loss_rate:
-                        dropped.append(inflight.block)
-                    else:
-                        delivered.append(inflight.block)
+                    self._in_transit.append(
+                        _InTransit(
+                            block=inflight.block,
+                            delivery_time=completion_time + ls.latency_ms / 1000.0,
+                            lost=bool(self._rng.random() < ls.loss_rate),
+                        )
+                    )
                     # Update ChannelManager queue statistics.
                     self._channels.dequeue(lid, inflight.block.size_bytes)
                     self._in_flight[lid] = None
@@ -514,7 +531,26 @@ class Network:
                     self._promote_if_idle(lid)
                 else:
                     # Block still transmitting — budget fully consumed.
+                    inflight.remaining_bytes -= rate_bytes_s * remaining_step
+                    elapsed += remaining_step
+                    remaining_step = 0.0
                     break
+
+        # Resolve propagation/modem transit events reached this step. A block
+        # whose deadline precedes physical arrival expires before any channel
+        # loss is reported.
+        still_in_transit: list[_InTransit] = []
+        for transit in self._in_transit:
+            event_time = min(transit.delivery_time, transit.block.deadline)
+            if event_time > t_end:
+                still_in_transit.append(transit)
+            elif transit.block.deadline < transit.delivery_time:
+                expired.append(transit.block)
+            elif transit.lost:
+                dropped.append(transit.block)
+            else:
+                delivered.append(transit.block)
+        self._in_transit = still_in_transit
 
         # 6. Advance time.
         self._t = t_end
@@ -532,6 +568,7 @@ class Network:
                 inflight = self._in_flight[lid]
                 if inflight is not None:
                     residual.append(inflight.block)
+            residual.extend(transit.block for transit in self._in_transit)
             residual.extend(self._backlog)
 
         return SimulationState(

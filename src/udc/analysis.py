@@ -148,63 +148,6 @@ def summarize(records: List[Dict[str, Any]], field: str) -> Dict[str, Any]:
     values = [r[field] for r in records if field in r]
     return confidence_interval_95(values)
 
-def run_full_analysis(
-    input_path: str = "results/logs/sample_experiment.json",
-    out_dir: str = "results",
-) -> Dict[str, Any]:
-    """Descriptive / convergence analysis for a single run."""
-    records = load_records(input_path)
-    records.sort(key=lambda r: r.get("generation", 0))
-    for record in records:
-        record.setdefault("weighted_pdr", record.get("fitness", 0.0))
-        record.setdefault("penalised_latency_ms", record.get("latency", 0.0))
-        record.setdefault("critical_pdr", record.get("pdr", 0.0))
-
-    generations = [r["generation"] for r in records]
-    weighted_pdr = [r["weighted_pdr"] for r in records]
-    penalised_latency_ms = [r["penalised_latency_ms"] for r in records]
-    critical_pdr = [r["critical_pdr"] for r in records]
-
-    conv = fitness_convergence(weighted_pdr)
-
-    plotting.convergence_plot(
-        generations,
-        weighted_pdr,
-        conv["converged_at"],
-        out_path=f"{out_dir}/figures/weighted_pdr_convergence.png",
-    )
-    plotting.line_plot(
-        generations,
-        penalised_latency_ms,
-        "Generation",
-        "Penalised Latency (ms)",
-        "Latency vs Generation",
-        out_path=f"{out_dir}/figures/latency_vs_generation.png",
-    )
-    plotting.line_plot(
-        generations,
-        critical_pdr,
-        "Generation",
-        "Critical PDR",
-        "Critical PDR vs Generation",
-        out_path=f"{out_dir}/figures/critical_pdr_vs_generation.png",
-    )
-
-    summary = {
-        "weighted_pdr_convergence": conv,
-        "latency_ci95": summarize(records, "penalised_latency_ms"),
-        "critical_pdr_ci95": summarize(records, "critical_pdr"),
-    }
-    os.makedirs(f"{out_dir}/statistics", exist_ok=True)
-    with open(f"{out_dir}/statistics/summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
-
-    print(
-        f"Analysis complete. Figures -> {out_dir}/figures/, "
-        f"stats -> {out_dir}/statistics/summary.json"
-    )
-    return summary
-
 
 def select_best_tree_from_pareto(
     pareto_front: List[Dict[str, Any]]

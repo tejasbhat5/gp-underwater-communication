@@ -17,12 +17,11 @@ import csv
 import json
 import math
 import os
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List
 
 from .metrics import (
-    cliffs_delta,
+    bootstrap_summary_95,
     cliffs_delta_bootstrap_ci,
-    confidence_interval_95,
     fitness_convergence,
     holm_bonferroni,
     paired_wilcoxon,
@@ -57,7 +56,7 @@ def _coerce(v: str) -> Any:
 
 def summarize(records: List[Dict[str, Any]], field: str) -> Dict[str, Any]:
     values = [r[field] for r in records if field in r]
-    return confidence_interval_95(values)
+    return bootstrap_summary_95(values)
 
 
 def run_full_analysis(
@@ -166,6 +165,7 @@ def run_gp_vs_heuristic(
     objectives: List[str],
     out_dir: str = "results",
     alpha: float = 0.05,
+    random_by_seed: Dict[str, List[float]] | None = None,
 ) -> Dict[str, Any]:
     """The real §9.3 statistical hypothesis test pipeline.
 
@@ -184,8 +184,8 @@ def run_gp_vs_heuristic(
         test = paired_wilcoxon(gp_vals, h_vals)
         delta_ci = cliffs_delta_bootstrap_ci(gp_vals, h_vals)
         per_cell[key] = {
-            "gp_mean_sd": confidence_interval_95(gp_vals),
-            "heuristic_mean_sd": confidence_interval_95(h_vals),
+            "gp_mean_sd": bootstrap_summary_95(gp_vals),
+            "heuristic_mean_sd": bootstrap_summary_95(h_vals),
             "wilcoxon_p": test["p_value"],
             "cliffs_delta": delta_ci["point"],
             "cliffs_delta_ci95": [delta_ci["lower"], delta_ci["upper"]],
@@ -207,6 +207,8 @@ def run_gp_vs_heuristic(
         for s in scenarios:
             data[f"{s}\n(GP)"] = gp_by_seed[f"{s}|{o}"]
             data[f"{s}\n(H)"] = heuristic_by_seed[f"{s}|{o}"]
+            if random_by_seed is not None:
+                data[f"{s}\n(Random)"] = random_by_seed[f"{s}|{o}"]
         plotting.box_plot(
             data,
             ylabel=o,
@@ -279,6 +281,7 @@ if __name__ == "__main__":
             heuristic_by_seed=_data["heuristic"],
             scenarios=_scenarios,
             objectives=_objectives,
+            random_by_seed=_data.get("random"),
             out_dir=args.out_dir,
         )
 

@@ -23,6 +23,7 @@ from src.udc.network import Network, SimulationState, _QueueEntry
 from src.udc.scenarios import ScenarioRegistry
 from src.udc.baselines import StaticPriorityHeuristic
 from src.udc.evolve import training_seeds_for_run
+from src.udc.episode import EpisodeRunner
 
 
 def _section(title: str) -> None:
@@ -197,7 +198,7 @@ def test_static_heuristic_serves_critical_before_low() -> None:
     net = Network(seed=42)
     net.select_scenario("normal")
     net.reset()
-    ctrl = StaticPriorityHeuristic()
+    ctrl = StaticPriorityHeuristic.from_config()
     low = _make_block("LOW", size=1_000, priority=Priority.LOW)
     critical = _make_block("CRITICAL", size=1_000, priority=Priority.CRITICAL)
     state = net._channels.update(D=0.0)["fiber"]
@@ -292,18 +293,22 @@ def test_accounting_identity() -> None:
     ctrl = _AlwaysFiberController()
     steps = net.run(ctrl, "normal")
 
+    total_generated = sum(len(s.generated) for s in steps)
     total_delivered = sum(len(s.delivered) for s in steps)
-    total_dropped = sum(len(s.dropped) for s in steps)
+    total_channel = sum(len(s.dropped_channel) for s in steps)
+    total_overflow = sum(len(s.dropped_overflow) for s in steps)
     total_expired = sum(len(s.expired) for s in steps)
     total_residual = sum(len(s.residual) for s in steps)
 
-    # Count total generated blocks by replaying the traffic generator.
-    # We can't easily replay, so we use the identity:
-    # generated = delivered + dropped + expired + residual
-    total_accounted = total_delivered + total_dropped + total_expired + total_residual
+    total_accounted = (
+        total_delivered + total_channel + total_overflow
+        + total_expired + total_residual
+    )
 
     print(f"  delivered={total_delivered}")
-    print(f"  dropped={total_dropped}")
+    print(f"  generated={total_generated}")
+    print(f"  channel drops={total_channel}")
+    print(f"  overflow drops={total_overflow}")
     print(f"  expired={total_expired}")
     print(f"  residual={total_residual}")
     print(f"  total accounted={total_accounted}")
@@ -317,16 +322,27 @@ def test_accounting_identity() -> None:
     last_residual = len(steps[-1].residual)
     print(f"  last step residual={last_residual}")
 
-    # All accounted blocks must be > 0 (we generated traffic).
-    assert total_accounted > 0, "No blocks accounted"
-
-    # The accounting identity must hold: every block is accounted for.
-    # We can't know the exact generated count without replaying, but we
-    # can verify that residual is non-zero when there are blocks in the
-    # system at episode end, and that the identity is internally consistent.
+    assert total_generated > 0, "No blocks generated"
+    assert total_generated == total_accounted
     print("  OK  Residual only on last step")
     print("  OK  Accounting identity components sum > 0")
     print("Accounting identity verified.")
+
+
+def test_accounting_identity_fails_if_simulator_loses_a_block(monkeypatch) -> None:
+    """The independent generation ledger must expose a vanished block."""
+    block = _make_block("VANISHED")
+    fake_state = SimulationState(
+        t=1.0,
+        states={},
+        generated=[block],
+    )
+
+    monkeypatch.setattr(Network, "run", lambda self, controller, scenario: [fake_state])
+    monkeypatch.setattr(Network, "link_ids", property(lambda self: []))
+
+    with pytest.raises(AssertionError, match="missing=.*VANISHED"):
+        EpisodeRunner().run_episode(_HoldController(), "normal", 1)
 
 
 def test_residual_captures_inflight_and_queued() -> None:

@@ -1,6 +1,7 @@
 """Unit tests for src.udc.metrics."""
 
 from src.udc.metrics import (
+    bootstrap_summary_95,
     BlockRecord,
     accounting_identity_holds,
     cliffs_delta,
@@ -13,6 +14,15 @@ from src.udc.metrics import (
     penalised_latency,
     weighted_pdr,
 )
+
+
+def test_bootstrap_summary_reports_sd_and_reproducible_ci():
+    first = bootstrap_summary_95([1.0, 2.0, 3.0, 4.0], n_boot=200, seed=7)
+    second = bootstrap_summary_95([1.0, 2.0, 3.0, 4.0], n_boot=200, seed=7)
+    assert first == second
+    assert first["mean"] == 2.5
+    assert first["sd"] > 0.0
+    assert first["lower"] <= first["mean"] <= first["upper"]
 
 
 def test_objectives_calculation():

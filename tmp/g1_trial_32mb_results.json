@@ -1,0 +1,25 @@
+{
+  "trial": {
+    "capacity_bytes": 32000000.0,
+    "arrival_rate": 20
+  },
+  "aborted_after_preliminary": true,
+  "preliminary": {
+    "normal": {
+      "n": 5,
+      "heuristic_mean": 0.9846421659888208,
+      "heuristic_sd": 0.004818019583111886,
+      "random_mean": 0.656689503082815,
+      "random_sd": 0.012334785861189213,
+      "random_lower_all_pairs": true
+    },
+    "cable_severed": {
+      "n": 5,
+      "heuristic_mean": 0.8356572847555143,
+      "heuristic_sd": 0.021408628074102355,
+      "random_mean": 0.43392752762634546,
+      "random_sd": 0.016930313662926536,
+      "random_lower_all_pairs": true
+    }
+  }
+}

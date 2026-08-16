@@ -129,13 +129,15 @@ def run_one_evolution(
         # Apply Crossover and Mutation
         for i in range(0, len(offspring) - 1, 2):
             if random.random() < 0.7:
-                toolbox.mate(offspring[i], offspring[i + 1])
+                offspring[i], offspring[i + 1] = toolbox.mate(
+                    offspring[i], offspring[i + 1]
+                )
                 del offspring[i].fitness.values
                 del offspring[i + 1].fitness.values
 
         for i in range(len(offspring)):
             if random.random() < 0.2:
-                toolbox.mutate(offspring[i])
+                offspring[i], = toolbox.mutate(offspring[i])
                 del offspring[i].fitness.values
 
         # Evaluate invalid offspring

@@ -219,6 +219,7 @@ class TestRunEvaluation:
         assert "seeds"     in data
         assert "gp"        in data
         assert "heuristic" in data
+        assert "random"    in data
         assert data["seeds"] == [900]
 
     def test_result_has_correct_keys(
@@ -236,6 +237,7 @@ class TestRunEvaluation:
         for obj in ("weighted_pdr", "penalised_latency", "critical_pdr"):
             assert f"normal|{obj}" in result["gp"]
             assert f"normal|{obj}" in result["heuristic"]
+            assert f"normal|{obj}" in result["random"]
 
     def test_seed_count_matches(
         self, tmp_path, minimal_campaign, minimal_seeds, minimal_config

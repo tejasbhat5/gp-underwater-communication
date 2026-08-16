@@ -14,7 +14,10 @@ Implements the Controller protocol from contract.py (§4.1):
 from __future__ import annotations
 
 import random
+from pathlib import Path
 from typing import Optional
+
+import yaml
 
 from .contract import Block, Controller, HOLD, LinkState, Priority
 
@@ -39,16 +42,49 @@ class StaticPriorityHeuristic:
 
     CONGESTION_THRESHOLD = 0.7  # queue_bytes > 0.7 * capacity => congested
 
-    def __init__(self, link_capacity_bytes: dict[str, float] | None = None):
-        # capacity is needed only to evaluate "is_congested" (R3); if not
-        # supplied, congestion checks fall back to queue_depth > 0.
-        self.link_capacity_bytes = link_capacity_bytes or {}
+    def __init__(self, link_capacity_bytes: dict[str, float]):
+        """Create the heuristic with the capacities used by the simulator.
+
+        Section 7.1 rule R3 depends on the section 6.1 congestion definition
+        ``queue_bytes > 0.7 * capacity``.  Capacities are therefore required;
+        silently substituting ``queue_depth > 0`` changes the published
+        baseline.
+        """
+        if not link_capacity_bytes:
+            raise ValueError("link_capacity_bytes must not be empty")
+        invalid = {
+            link_id: capacity
+            for link_id, capacity in link_capacity_bytes.items()
+            if float(capacity) <= 0.0
+        }
+        if invalid:
+            raise ValueError(f"link capacities must be positive: {invalid}")
+        self.link_capacity_bytes = {
+            link_id: float(capacity)
+            for link_id, capacity in link_capacity_bytes.items()
+        }
+
+    @classmethod
+    def from_config(
+        cls, config_path: str | Path = "config/default.yaml"
+    ) -> "StaticPriorityHeuristic":
+        """Construct the methodology baseline from a simulator YAML file."""
+        with Path(config_path).open("r", encoding="utf-8") as stream:
+            config = yaml.safe_load(stream)
+        capacities = {
+            link_id: float(link_config["queue_capacity_bytes"])
+            for link_id, link_config in config["links"].items()
+        }
+        return cls(capacities)
 
     def _is_congested(self, state: LinkState) -> bool:
-        cap = self.link_capacity_bytes.get(state.link_id)
-        if cap:
-            return state.queue_bytes > self.CONGESTION_THRESHOLD * cap
-        return state.queue_depth > 0
+        try:
+            capacity = self.link_capacity_bytes[state.link_id]
+        except KeyError as exc:
+            raise ValueError(
+                f"missing queue capacity for link {state.link_id!r}"
+            ) from exc
+        return state.queue_bytes > self.CONGESTION_THRESHOLD * capacity
 
     def decide(
         self, blk: Block, states: dict[str, LinkState], t: float

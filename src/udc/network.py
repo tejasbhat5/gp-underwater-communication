@@ -104,8 +104,11 @@ class SimulationState:
     t: float
     states: dict[str, LinkState]
     pending: list[Block] = field(default_factory=list)
+    generated: list[Block] = field(default_factory=list)
     delivered: list[Block] = field(default_factory=list)
     dropped: list[Block] = field(default_factory=list)
+    dropped_channel: list[Block] = field(default_factory=list)
+    dropped_overflow: list[Block] = field(default_factory=list)
     expired: list[Block] = field(default_factory=list)
     held: list[Block] = field(default_factory=list)
     residual: list[Block] = field(default_factory=list)
@@ -408,6 +411,8 @@ class Network:
 
         delivered: list[Block] = []
         dropped: list[Block] = []
+        dropped_channel: list[Block] = []
+        dropped_overflow: list[Block] = []
         expired: list[Block] = []
         held: list[Block] = []
         residual: list[Block] = []
@@ -450,6 +455,7 @@ class Network:
             # Attempt enqueue; reject on overflow.
             if not self._channels.enqueue(decision, blk.size_bytes):
                 dropped.append(blk)
+                dropped_overflow.append(blk)
                 continue
             # Enqueued successfully — compute the controller's service-order
             # score and insert into the priority-ordered queue.
@@ -548,6 +554,7 @@ class Network:
                 expired.append(transit.block)
             elif transit.lost:
                 dropped.append(transit.block)
+                dropped_channel.append(transit.block)
             else:
                 delivered.append(transit.block)
         self._in_transit = still_in_transit
@@ -575,8 +582,11 @@ class Network:
             t=self._t,
             states=states,
             pending=list(self._backlog),
+            generated=list(new_blocks),
             delivered=delivered,
             dropped=dropped,
+            dropped_channel=dropped_channel,
+            dropped_overflow=dropped_overflow,
             expired=expired,
             held=held,
             residual=residual,

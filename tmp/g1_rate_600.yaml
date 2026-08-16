@@ -1,0 +1,109 @@
+channel:
+  jamming:
+    I_jam_db_max: 60
+    I_jam_db_min: 20
+    I_max: 60
+  noise:
+    sigma_latency: 0.01
+    sigma_loss: 0.005
+    sigma_rate: 0.02
+    sigma_snr: 0.5
+links:
+  acoustic:
+    degradation_sensitivity:
+      latency: 0.25
+      loss: 0.4
+      rate: 0.3
+      snr: 0.3
+    distance_m: 300
+    loss_rate: 0.08
+    modem_latency_ms: 50.0
+    propagation_speed_mps: 1500
+    queue_capacity_bytes: 10000000
+    rate_bps: 50000
+    snr_db: 15.0
+  fiber:
+    degradation_sensitivity:
+      latency: 0.02
+      loss: 0.1
+      rate: 0.05
+      snr: 0.05
+    distance_m: 20000
+    loss_rate: 0.001
+    modem_latency_ms: 1.0
+    propagation_speed_mps: 200000000
+    queue_capacity_bytes: 10000000
+    rate_bps: 200000000
+    snr_db: 40.0
+  optical:
+    degradation_sensitivity:
+      latency: 0.1
+      loss: 0.25
+      rate: 0.15
+      snr: 0.15
+    distance_m: 50
+    loss_rate: 0.02
+    modem_latency_ms: 5.0
+    propagation_speed_mps: 225000000
+    queue_capacity_bytes: 10000000
+    rate_bps: 100000000
+    snr_db: 25.0
+scenarios:
+  acoustic_degraded:
+    D: 0.6
+    acoustic_snr_degradation: 0.7
+    fiber_severed: false
+    jamming_active: false
+  acoustic_jamming:
+    D: 0.2
+    acoustic_snr_degradation: 0.0
+    fiber_severed: false
+    i_jam_db: 40
+    jamming_active: true
+  cable_severed:
+    D: 0.3
+    acoustic_snr_degradation: 0.0
+    fiber_severed: true
+    jamming_active: false
+  compound_failure:
+    D: 0.4
+    acoustic_snr_degradation: 0.5
+    fiber_severed: true
+    jamming_active: false
+  normal:
+    D: 0.0
+    acoustic_snr_degradation: 0.0
+    fiber_severed: false
+    jamming_active: false
+simulation:
+  episode_duration_s: 60.0
+  timestep_s: 0.001
+traffic:
+  arrival_rate_per_s: 600
+  block_types:
+    CONTROL:
+      priority: 1
+      size_bytes: 10000
+    EMERGENCY:
+      priority: 0
+      size_bytes: 2000
+    SENSOR:
+      priority: 3
+      size_bytes: 50000
+    STORAGE:
+      priority: 2
+      size_bytes: 20000000
+    TELEMETRY:
+      priority: 2
+      size_bytes: 500000
+  mix:
+    CONTROL: 0.15
+    EMERGENCY: 0.05
+    SENSOR: 0.6
+    STORAGE: 0.05
+    TELEMETRY: 0.15
+  size_std_fraction: 0.2
+  ttl:
+    mean_s: 30.0
+    min_s: 5.0
+    std_s: 10.0

@@ -262,3 +262,33 @@ def confidence_interval_95(values: Sequence[float]) -> Dict[str, Any]:
         std_err = 0.0
     margin = 1.96 * std_err
     return {"mean": mean, "lower": mean - margin, "upper": mean + margin, "n": n}
+
+
+def bootstrap_summary_95(
+    values: Sequence[float],
+    n_boot: int = 2000,
+    seed: int = 0,
+) -> Dict[str, Any]:
+    """Return mean, sample SD, and a percentile-bootstrap 95% CI."""
+    n = len(values)
+    if n == 0:
+        return {
+            "mean": 0.0, "sd": 0.0, "lower": 0.0, "upper": 0.0, "n": 0
+        }
+    mean = sum(values) / n
+    sd = (
+        math.sqrt(sum((x - mean) ** 2 for x in values) / (n - 1))
+        if n > 1 else 0.0
+    )
+    rng = random.Random(seed)
+    bootstrap_means = sorted(
+        sum(values[rng.randrange(n)] for _ in range(n)) / n
+        for _ in range(n_boot)
+    )
+    return {
+        "mean": mean,
+        "sd": sd,
+        "lower": bootstrap_means[int(0.025 * n_boot)],
+        "upper": bootstrap_means[min(n_boot - 1, int(0.975 * n_boot))],
+        "n": n,
+    }

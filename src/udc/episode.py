@@ -12,6 +12,7 @@ from .metrics import (
     critical_pdr,
     jains_fairness_index,
     penalised_latency,
+    unweighted_pdr,
     weighted_pdr,
 )
 from .network import Network
@@ -22,6 +23,7 @@ class EpisodeResult:
     """Objective values followed by diagnostic-only values."""
 
     weighted_pdr: float
+    unweighted_pdr: float
     penalised_latency_ms: float
     critical_pdr: float
     jfi: float
@@ -148,6 +150,7 @@ class EpisodeRunner:
         generated_count = len(generated)
         result = EpisodeResult(
             weighted_pdr=weighted_pdr(block_records),
+            unweighted_pdr=unweighted_pdr(block_records),
             penalised_latency_ms=penalised_latency(block_records),
             critical_pdr=critical_pdr(block_records),
             jfi=jains_fairness_index(list(allocations.values())),

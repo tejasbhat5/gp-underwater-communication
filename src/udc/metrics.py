@@ -61,6 +61,14 @@ def weighted_pdr(blocks: Sequence[Union[BlockRecord, Dict[str, Any]]]) -> float:
     return num / den if den > 0 else 0.0
 
 
+def unweighted_pdr(blocks: Sequence[Union[BlockRecord, Dict[str, Any]]]) -> float:
+    """Sum(delivered) / Sum(generated), unweighted block count."""
+    if not blocks:
+        return 0.0
+    delivered = sum(1 for b in blocks if _get_attr(b, "delivered"))
+    return float(delivered) / len(blocks)
+
+
 # ---------------------------------------------------------------------
 # §6.2 O2 — Penalised mean latency
 # Undelivered blocks contribute their FULL TTL, not zero and not "ignored".

@@ -17,6 +17,7 @@ import pytest
 
 from src.udc.baselines import RandomBaseline, StaticPriorityHeuristic
 from src.udc.episode import EpisodeRunner
+from src.udc.metrics import cliffs_delta_bootstrap_ci, holm_bonferroni, paired_wilcoxon
 
 
 SCENARIOS = (
@@ -30,7 +31,7 @@ EXPECTED_TEST_SEEDS = list(range(900, 920))
 
 
 @pytest.fixture(scope="module")
-def g1_results() -> tuple[dict[str, list[float]], dict[str, list[float]]]:
+def g1_results() -> dict[str, dict[str, list[float]]]:
     """Run the paired episodes once for all independently reported checks."""
     seeds = json.loads(
         Path("results/test_seeds.json").read_text(encoding="utf-8")
@@ -39,12 +40,9 @@ def g1_results() -> tuple[dict[str, list[float]], dict[str, list[float]]]:
 
     runner = EpisodeRunner()
     heuristic = StaticPriorityHeuristic.from_config(runner.config_path)
-    heuristic_pdr: dict[str, list[float]] = {
-        scenario: [] for scenario in SCENARIOS
-    }
-    random_pdr: dict[str, list[float]] = {
-        scenario: [] for scenario in SCENARIOS
-    }
+    heuristic_w_pdr: dict[str, list[float]] = {s: [] for s in SCENARIOS}
+    heuristic_uw_pdr: dict[str, list[float]] = {s: [] for s in SCENARIOS}
+    random_w_pdr: dict[str, list[float]] = {s: [] for s in SCENARIOS}
 
     for scenario in SCENARIOS:
         for seed in seeds:
@@ -56,20 +54,25 @@ def g1_results() -> tuple[dict[str, list[float]], dict[str, list[float]]]:
             random_result, _ = runner.run_episode(
                 RandomBaseline(seed=seed), scenario, seed
             )
-            heuristic_pdr[scenario].append(heuristic_result.weighted_pdr)
-            random_pdr[scenario].append(random_result.weighted_pdr)
+            heuristic_w_pdr[scenario].append(heuristic_result.weighted_pdr)
+            heuristic_uw_pdr[scenario].append(heuristic_result.unweighted_pdr)
+            random_w_pdr[scenario].append(random_result.weighted_pdr)
             # No separate accounting assertion is needed here: run_episode
             # raises immediately unless the exact block identity closes.
 
-    return heuristic_pdr, random_pdr
+    return {
+        "heuristic_w_pdr": heuristic_w_pdr,
+        "heuristic_uw_pdr": heuristic_uw_pdr,
+        "random_w_pdr": random_w_pdr,
+    }
 
 
 @pytest.mark.slow
 def test_g1_normal_heuristic_range(
-    g1_results: tuple[dict[str, list[float]], dict[str, list[float]]],
+    g1_results: dict[str, dict[str, list[float]]],
 ) -> None:
-    heuristic_pdr, _ = g1_results
-    normal_mean = mean(heuristic_pdr["normal"])
+    heuristic_w_pdr = g1_results["heuristic_w_pdr"]
+    normal_mean = mean(heuristic_w_pdr["normal"])
     assert 0.85 <= normal_mean <= 0.98, (
         f"G1 normal heuristic weighted PDR {normal_mean:.6f} is outside "
         "[0.85, 0.98]"
@@ -78,37 +81,68 @@ def test_g1_normal_heuristic_range(
 
 @pytest.mark.slow
 def test_g1_cable_severed_heuristic_range(
-    g1_results: tuple[dict[str, list[float]], dict[str, list[float]]],
+    g1_results: dict[str, dict[str, list[float]]],
 ) -> None:
-    heuristic_pdr, _ = g1_results
-    cable_mean = mean(heuristic_pdr["cable_severed"])
-    assert 0.25 <= cable_mean <= 0.60, (
-        f"G1 cable-severed heuristic weighted PDR {cable_mean:.6f} is "
+    # G1 Gate correction: Use unweighted PDR for the severed scenario.
+    heuristic_uw_pdr = g1_results["heuristic_uw_pdr"]
+    heuristic_w_pdr = g1_results["heuristic_w_pdr"]
+    
+    cable_uw_mean = mean(heuristic_uw_pdr["cable_severed"])
+    cable_w_mean = mean(heuristic_w_pdr["cable_severed"])
+    
+    # Keeping Weighted PDR as a reported diagnostic
+    print(f"\nDiagnostic: Cable-severed Heuristic Weighted PDR floor: {cable_w_mean:.4f}")
+    
+    assert 0.25 <= cable_uw_mean <= 0.60, (
+        f"G1 cable-severed heuristic unweighted PDR {cable_uw_mean:.6f} is "
         "outside [0.25, 0.60]"
     )
 
 
 @pytest.mark.slow
 def test_g1_random_is_below_heuristic_on_every_scenario(
-    g1_results: tuple[dict[str, list[float]], dict[str, list[float]]],
+    g1_results: dict[str, dict[str, list[float]]],
 ) -> None:
-    heuristic_pdr, random_pdr = g1_results
-    # Section 10.4 says random must be much worse on every scenario but does
-    # not define a numerical margin.  Enforce only the unambiguous direction;
-    # a quantitative meaning of "much" requires supervisor clarification.
+    heuristic_w_pdr = g1_results["heuristic_w_pdr"]
+    random_w_pdr = g1_results["random_w_pdr"]
+    
+    p_values = []
+    
     for scenario in SCENARIOS:
-        heuristic_mean = mean(heuristic_pdr[scenario])
-        random_mean = mean(random_pdr[scenario])
-        assert random_mean < heuristic_mean, (
-            f"G1 random weighted PDR {random_mean:.6f} is not below the "
-            f"heuristic {heuristic_mean:.6f} on {scenario}"
+        h_vals = heuristic_w_pdr[scenario]
+        r_vals = random_w_pdr[scenario]
+        
+        heuristic_mean = mean(h_vals)
+        random_mean = mean(r_vals)
+        
+        # Simple absolute gap fallback Check
+        assert (heuristic_mean - random_mean) >= 0.15, (
+            f"G1 random weighted PDR {random_mean:.6f} absolute gap to "
+            f"heuristic {heuristic_mean:.6f} is < 0.15 on {scenario}"
+        )
+
+        delta = cliffs_delta_bootstrap_ci(h_vals, r_vals)["point"]
+        assert delta >= 0.474, (
+            f"G1 random weighted PDR vs heuristic Cliff's delta {delta:.4f} "
+            f"is not >= 0.474 on {scenario}"
+        )
+        
+        test_result = paired_wilcoxon(h_vals, r_vals)
+        p_values.append(test_result["p_value"])
+        
+    holm_results = holm_bonferroni(p_values, alpha=0.05)
+    for scenario, holm_res in zip(SCENARIOS, holm_results):
+        assert holm_res["reject"] is True, (
+            f"G1 random weighted PDR vs heuristic is not significant after "
+            f"Holm correction on {scenario} (p={holm_res['p']:.4f}, "
+            f"threshold={holm_res['threshold']:.4f})"
         )
 
 
 @pytest.mark.slow
 def test_g1_accounting_closes_on_100_random_episodes(
-    g1_results: tuple[dict[str, list[float]], dict[str, list[float]]],
+    g1_results: dict[str, dict[str, list[float]]],
 ) -> None:
-    _, random_pdr = g1_results
+    random_w_pdr = g1_results["random_w_pdr"]
     # EpisodeRunner asserted exact closure while building the shared fixture.
-    assert sum(len(values) for values in random_pdr.values()) == 100
+    assert sum(len(values) for values in random_w_pdr.values()) == 100

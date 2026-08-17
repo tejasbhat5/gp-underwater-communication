@@ -26,7 +26,7 @@ from .baselines import StaticPriorityHeuristic
 from .episode import EpisodeRunner
 from .gp import GPController, create_pset
 from .metrics import (
-    cliffs_delta,
+    bootstrap_summary_95,
     cliffs_delta_bootstrap_ci,
     confidence_interval_95,
     critical_pdr,
@@ -146,7 +146,7 @@ def _coerce(v: str) -> Any:
 
 def summarize(records: List[Dict[str, Any]], field: str) -> Dict[str, Any]:
     values = [r[field] for r in records if field in r]
-    return confidence_interval_95(values)
+    return bootstrap_summary_95(values)
 
 
 def select_best_tree_from_pareto(
@@ -325,8 +325,13 @@ def run_evaluation(
 
 
 def run_gp_vs_heuristic(
-    gp_by_seed: Dict[str, List[float]], heuristic_by_seed: Dict[str, List[float]],
-    scenarios: List[str], objectives: List[str], out_dir: str = "results", alpha: float = 0.05,
+    gp_by_seed: Dict[str, List[float]],
+    heuristic_by_seed: Dict[str, List[float]],
+    scenarios: List[str],
+    objectives: List[str],
+    out_dir: str = "results",
+    alpha: float = 0.05,
+    random_by_seed: Dict[str, List[float]] | None = None,
 ) -> Dict[str, Any]:
     """Mode: gp_vs_heuristic -> The real §9.3 statistical hypothesis test pipeline."""
     keys = [f"{s}|{o}" for s in scenarios for o in objectives]
@@ -339,8 +344,8 @@ def run_gp_vs_heuristic(
         test = paired_wilcoxon(gp_vals, h_vals)
         delta_ci = cliffs_delta_bootstrap_ci(gp_vals, h_vals)
         per_cell[key] = {
-            "gp_mean_sd": confidence_interval_95(gp_vals),
-            "heuristic_mean_sd": confidence_interval_95(h_vals),
+            "gp_mean_sd": bootstrap_summary_95(gp_vals),
+            "heuristic_mean_sd": bootstrap_summary_95(h_vals),
             "wilcoxon_p": test["p_value"],
             "cliffs_delta": delta_ci["point"],
             "cliffs_delta_ci95": [delta_ci["lower"], delta_ci["upper"]],
@@ -361,7 +366,14 @@ def run_gp_vs_heuristic(
         for s in scenarios:
             data[f"{s}\n(GP)"] = gp_by_seed[f"{s}|{o}"]
             data[f"{s}\n(H)"] = heuristic_by_seed[f"{s}|{o}"]
-        box_plot(data, ylabel=o, title=f"{o}: GP vs Heuristic (paired)", out_path=f"{out_dir}/figures/box_{o}.png")
+            if random_by_seed is not None:
+                data[f"{s}\n(Random)"] = random_by_seed[f"{s}|{o}"]
+        box_plot(
+            data,
+            ylabel=o,
+            title=f"{o}: GP vs Heuristic (paired, n=20)",
+            out_path=f"{out_dir}/figures/box_{o}.png",
+        )
 
     print(f"GP-vs-heuristic analysis complete. Stats -> {out_dir}/statistics/gp_vs_heuristic.json, Figures -> {out_dir}/figures/box_*.png")
     return per_cell
@@ -421,6 +433,10 @@ if __name__ == "__main__":
         scens = list(dict.fromkeys(k.split("|")[0] for k in data["gp"]))
         objs = ["weighted_pdr", "penalised_latency", "critical_pdr"]
         run_gp_vs_heuristic(
-            gp_by_seed=data["gp"], heuristic_by_seed=data["heuristic"],
-            scenarios=scens, objectives=objs, out_dir=args.out_dir,
+            gp_by_seed=data["gp"],
+            heuristic_by_seed=data["heuristic"],
+            scenarios=scens,
+            objectives=objs,
+            random_by_seed=data.get("random"),
+            out_dir=args.out_dir,
         )

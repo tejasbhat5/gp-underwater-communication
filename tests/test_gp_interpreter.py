@@ -216,7 +216,7 @@ def test_gate_g2_episode_pdr_equivalence():
         "add(snr_norm(ctx), priority_norm(ctx))", pset
     )
     controller = GPController(tree=tree, pset=pset)
-    heuristic  = StaticPriorityHeuristic()
+    heuristic  = StaticPriorityHeuristic.from_config()
     runner     = EpisodeRunner()
 
     res_tree, _ = runner.run_episode(controller, "normal", seed=900)

@@ -4,12 +4,11 @@ Student C's evaluation bridge between evolve.py and the §9.3 statistics pipelin
 Responsibility:
   1. Load the GP campaign results produced by Student B's evolve.py
      (a JSON file with a list of run dicts, each containing a Pareto front).
-  2. Pool all Pareto-front individuals across all runs.
-  3. Select the single best tree using §9.2 ideal-point selection
-     (from analysis.select_best_tree_from_pareto).
+  2. Evaluate each run's Pareto front independently on validation seeds.
+  3. Select exactly one tree per run using the §9.2 ideal-point rule.
   4. Reconstruct the GPController from the tree's string representation.
-  5. Evaluate the best GP tree AND the StaticPriorityHeuristic baseline on
-     every combination of (5 scenarios) × (20 locked test seeds).
+  5. Map run i's selected tree to test seed i and evaluate GP, heuristic,
+     and random baselines on all five scenarios.
   6. Write results/logs/per_seed_results.json in the format expected by
      analysis.run_gp_vs_heuristic (see DATA_FORMAT.md).
   7. Optionally also write the per-generation convergence log for each run
@@ -36,7 +35,7 @@ from typing import Any, Dict, List, Optional
 import deap.gp as deap_gp
 
 from .analysis import select_best_tree_from_pareto
-from .baselines import StaticPriorityHeuristic
+from .baselines import RandomBaseline, StaticPriorityHeuristic
 from .episode import EpisodeRunner
 from .gp import GPController, create_pset
 from .metrics import critical_pdr, penalised_latency, weighted_pdr
@@ -171,7 +170,7 @@ def run_evaluation(
     Steps
     -----
     1. Load campaign results from evolve.py.
-    2. Pool and select the best GP tree (§9.2 ideal-point).
+    2. Select one tree independently from each run (§9.2 ideal-point).
     3. Load the test seeds (all 20, or first n_seeds if specified).
     4. For each scenario × seed: run GP controller AND heuristic.
     5. Write per_seed_results.json (consumed by run_gp_vs_heuristic).
@@ -196,7 +195,7 @@ def run_evaluation(
     runs = load_campaign(campaign_path)
     print(f"  {len(runs)} run(s) loaded.")
 
-    # ---- 2. Select best tree (§9.2) ----------------------------------------
+    # ---- 2. Select one policy per run (§9.2) -------------------------------
     if not pool_pareto_front(runs):
         raise ValueError(
             "No Pareto-front individuals found in campaign file. "
@@ -207,7 +206,7 @@ def run_evaluation(
     selected = select_run_policies(runs, validation_seeds, config_path)
     print(f"  Selected {len(selected)} policy/policies independently on validation data.")
 
-    heuristic = StaticPriorityHeuristic()
+    heuristic = StaticPriorityHeuristic.from_config(config_path)
     runner = EpisodeRunner(config_path=config_path)
 
     # ---- 3. Load test seeds ------------------------------------------------
@@ -233,6 +232,9 @@ def run_evaluation(
     h_by_seed: Dict[str, List[float]] = {
         f"{s}|{o}": [] for s in scenarios for o in OBJECTIVES
     }
+    random_by_seed: Dict[str, List[float]] = {
+        f"{s}|{o}": [] for s in scenarios for o in OBJECTIVES
+    }
 
     for scenario in scenarios:
         for seed, selection in zip(seeds, selected):
@@ -241,11 +243,16 @@ def run_evaluation(
             _, gp_blocks = runner.run_episode(gp_controller, scenario, seed)
             # Heuristic baseline
             _, h_blocks  = runner.run_episode(heuristic,      scenario, seed)
+            # Uniform random baseline, deterministically paired by seed.
+            _, random_blocks = runner.run_episode(
+                RandomBaseline(seed=seed), scenario, seed
+            )
 
             for obj in OBJECTIVES:
                 fn = _OBJ_FN[obj]
                 gp_by_seed[f"{scenario}|{obj}"].append(fn(gp_blocks))
                 h_by_seed[f"{scenario}|{obj}"].append(fn(h_blocks))
+                random_by_seed[f"{scenario}|{obj}"].append(fn(random_blocks))
 
             print(
                 f"    [{scenario} seed={seed}] "
@@ -264,6 +271,7 @@ def run_evaluation(
         "selected_policies": selected,
         "gp": gp_by_seed,
         "heuristic": h_by_seed,
+        "random": random_by_seed,
     }
     os.makedirs(f"{out_dir}/logs", exist_ok=True)
     out_path = f"{out_dir}/logs/per_seed_results.json"

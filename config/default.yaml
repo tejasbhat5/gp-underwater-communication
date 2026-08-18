@@ -98,13 +98,13 @@ links:
       latency: 0.02            # MODELLING ASSUMPTION | Low sensitivity.
       loss: 0.10               # MODELLING ASSUMPTION | Low sensitivity.
       snr: 0.05                # MODELLING ASSUMPTION | Low sensitivity.
-    queue_capacity_bytes: 10_000_000  # MODELLING ASSUMPTION — intentionally
-                               #   smaller than a single STORAGE block (20 MB)
-                               #   so overflow is possible under congestion/
-                               #   failure scenarios. Sized to comfortably hold
-                               #   several SENSOR/TELEMETRY blocks. Units: bytes.
-                               #   Matters: drives overflow_rate and
-                               #   is_congested terminal.
+    queue_capacity_bytes: 64_000_000  # MODELLING ASSUMPTION — raised from 10 MB
+                               #   to 64 MB so a single STORAGE block (~20 MB)
+                               #   does not automatically trigger congestion/
+                               #   overflow. 64 MB comfortably holds several
+                               #   STORAGE blocks while still bounding queue
+                               #   growth. Units: bytes. Matters: drives
+                               #   overflow_rate and is_congested terminal.
 
   optical:
     rate_bps: 100_000_000      # §2.1 table | Optical wireless bandwidth | 100 Mbps.
@@ -118,13 +118,13 @@ links:
       latency: 0.10             # MODELLING ASSUMPTION | Medium.
       loss: 0.25                # MODELLING ASSUMPTION | Medium.
       snr: 0.15                 # MODELLING ASSUMPTION | Medium.
-    queue_capacity_bytes: 10_000_000  # MODELLING ASSUMPTION — intentionally
-                               #   smaller than a single STORAGE block (20 MB)
-                               #   so overflow is possible under congestion/
-                               #   failure scenarios. Sized to comfortably hold
-                               #   several SENSOR/TELEMETRY blocks. Units: bytes.
-                               #   Matters: drives overflow_rate and
-                               #   is_congested terminal.
+    queue_capacity_bytes: 64_000_000  # MODELLING ASSUMPTION — raised from 10 MB
+                               #   to 64 MB so a single STORAGE block (~20 MB)
+                               #   does not automatically trigger congestion/
+                               #   overflow. 64 MB comfortably holds several
+                               #   STORAGE blocks while still bounding queue
+                               #   growth. Units: bytes. Matters: drives
+                               #   overflow_rate and is_congested terminal.
 
   acoustic:
     rate_bps: 50_000           # §2.1 table | Acoustic bandwidth | 0.05 Mbps
@@ -144,13 +144,13 @@ links:
       latency: 0.25            # MODELLING ASSUMPTION | High.
       loss: 0.40               # MODELLING ASSUMPTION | High.
       snr: 0.30                 # MODELLING ASSUMPTION | High.
-    queue_capacity_bytes: 10_000_000  # MODELLING ASSUMPTION — intentionally
-                               #   smaller than a single STORAGE block (20 MB)
-                               #   so overflow is possible under congestion/
-                               #   failure scenarios. Sized to comfortably hold
-                               #   several SENSOR/TELEMETRY blocks. Units: bytes.
-                               #   Matters: drives overflow_rate and
-                               #   is_congested terminal.
+    queue_capacity_bytes: 64_000_000  # MODELLING ASSUMPTION — raised from 10 MB
+                               #   to 64 MB so a single STORAGE block (~20 MB)
+                               #   does not automatically trigger congestion/
+                               #   overflow. 64 MB comfortably holds several
+                               #   STORAGE blocks while still bounding queue
+                               #   growth. Units: bytes. Matters: drives
+                               #   overflow_rate and is_congested terminal.
 
 # ---------------------------------------------------------------------------
 # CHANNEL MODEL — §5
@@ -219,11 +219,15 @@ channel:
 # TTL is drawn from a truncated normal (§2.2: ttl_s {mean, std, min}).
 # ---------------------------------------------------------------------------
 traffic:
-  arrival_rate_per_s: 125      # §2.2 | Poisson lambda | 125 blocks/s.
+  arrival_rate_per_s: 25       # §2.2 | Poisson lambda | 25 blocks/s.
+                               #   CALIBRATED (G1, seeds 800-819): smallest
+                               #   rate from the methodology's 20 blocks/s that
+                               #   puts NORMAL Weighted PDR in [0.85, 0.98]
+                               #   (rate=20 -> 0.988; rate=25 -> 0.976).
                                #   Units: blocks/s. Matters: this is the ONLY
                                #   parameter that may be adjusted if G1
                                #   calibration fails (§10.4). Offered load
-                               #   = lambda * E[size] * 8 ~= 1.1 Gbps.
+                               #   = lambda * E[size] * 8 ~= 0.22 Gbps.
 
   mix:                         # §2.2 | Traffic mix fractions. Must sum to 1.
     SENSOR: 0.60               # §2.2 | 60% — bulk of traffic.

@@ -1,0 +1,223 @@
+﻿{
+  "gate": "G2 smoke",
+  "status": "completed",
+  "parameters": {
+    "runs": 1,
+    "population": 16,
+    "generations": 5,
+    "scenarios": [
+      "normal"
+    ],
+    "training_seeds": [
+      1,
+      2,
+      3
+    ],
+    "run_seed": 1000
+  },
+  "elapsed_seconds": 863.4559268951416,
+  "result": {
+    "run_index": 0,
+    "run_seed": 1000,
+    "training_seeds": [
+      1,
+      2,
+      3
+    ],
+    "history": [
+      {
+        "generation": 1,
+        "best_weighted_pdr": 0.9691305807324224,
+        "best_latency_ms": 1925.695579621458,
+        "best_critical_pdr": 0.9829213483146066
+      },
+      {
+        "generation": 2,
+        "best_weighted_pdr": 0.9691305807324224,
+        "best_latency_ms": 1925.695579621458,
+        "best_critical_pdr": 0.9829213483146066
+      },
+      {
+        "generation": 3,
+        "best_weighted_pdr": 0.9691305807324224,
+        "best_latency_ms": 1925.695579621458,
+        "best_critical_pdr": 0.9829213483146066
+      },
+      {
+        "generation": 4,
+        "best_weighted_pdr": 0.9691305807324224,
+        "best_latency_ms": 1925.695579621458,
+        "best_critical_pdr": 0.9829213483146066
+      },
+      {
+        "generation": 5,
+        "best_weighted_pdr": 0.9691305807324224,
+        "best_latency_ms": 1925.695579621458,
+        "best_critical_pdr": 0.9829213483146066
+      }
+    ],
+    "pareto_front": [
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      },
+      {
+        "str": "rate_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.9691305807324224,
+          1925.695579621458,
+          0.9829213483146066
+        ]
+      }
+    ]
+  }
+}
+

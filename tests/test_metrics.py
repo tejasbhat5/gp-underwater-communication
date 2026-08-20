@@ -12,6 +12,7 @@ from src.udc.metrics import (
     jains_fairness_index,
     paired_wilcoxon,
     penalised_latency,
+    unweighted_pdr,
     weighted_pdr,
 )
 
@@ -36,6 +37,9 @@ def test_objectives_calculation():
     # Generated weights: 8 + 8 + 1 = 17
     # Delivered weights: 8 + 1 = 9 -> 9 / 17
     assert abs(weighted_pdr(blocks) - (9.0 / 17.0)) < 1e-6
+
+    # Unweighted PDR: 2 delivered blocks out of 3 generated blocks.
+    assert abs(unweighted_pdr(blocks) - (2.0 / 3.0)) < 1e-6
 
     # Penalised latency: (100 + 1000 + 200) / 3 = 1300 / 3 = 433.333
     assert abs(penalised_latency(blocks) - (1300.0 / 3.0)) < 1e-6

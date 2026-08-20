@@ -257,12 +257,16 @@ def pool_pareto_front(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 pool.append(ind)
     return pool
 
-def run_evaluation(
+def _legacy_run_evaluation_disabled(
     campaign_path: str, seeds_path: str = "results/test_seeds.json",
     out_dir: str = "results", scenarios: Optional[List[str]] = None,
     n_seeds: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Mode: evaluate -> Evaluation bridge between evolve.py and statistical pipeline."""
+    """Disabled legacy path that pooled fronts and selected on training fitness."""
+    raise RuntimeError(
+        "legacy evaluation is disabled; use the validation-locked "
+        "src.udc.run_evaluation pipeline"
+    )
     if scenarios is None: scenarios = SCENARIOS
     print(f"Loading campaign from {campaign_path} ...")
     runs = load_campaign(campaign_path)
@@ -277,7 +281,7 @@ def run_evaluation(
     print(f"  Tree: {best['str']}")
 
     gp_controller = reconstruct_controller(best["str"])
-    heuristic     = StaticPriorityHeuristic()
+    heuristic     = StaticPriorityHeuristic.from_config()
     runner        = EpisodeRunner()
 
     with open(seeds_path, "r", encoding="utf-8") as f:
@@ -311,17 +315,60 @@ def run_evaluation(
     for run in runs:
         history = run.get("history", [])
         if not history: continue
-        records = [{
-            "generation": h["generation"],
-            "fitness":    h.get("best_weighted_pdr", h.get("fitness", 0.0)),
-            "latency":    h.get("best_latency_ms",   h.get("latency", 0.0)),
-            "throughput": h.get("throughput", 0.0),
-            "pdr":        h.get("best_critical_pdr", h.get("pdr", 0.0)),
-        } for h in history]
+        records = []
+        for h in history:
+            representative = h.get("representative", {})
+            rep_fitness = representative.get("fitness")
+            records.append({
+                "generation": h["generation"],
+                "fitness": (
+                    rep_fitness[0] if rep_fitness is not None
+                    else h.get("best_weighted_pdr", h.get("fitness", 0.0))
+                ),
+                "latency": (
+                    rep_fitness[1] if rep_fitness is not None
+                    else h.get("best_latency_ms", h.get("latency", 0.0))
+                ),
+                "throughput": h.get("throughput", 0.0),
+                "pdr": (
+                    rep_fitness[2] if rep_fitness is not None
+                    else h.get("best_critical_pdr", h.get("pdr", 0.0))
+                ),
+                "hypervolume": h.get("hypervolume"),
+                "front_size": h.get("front_size"),
+                "duplicate_pct": h.get("duplicate_pct"),
+                "nodes": representative.get("nodes"),
+                "height": representative.get("height"),
+            })
         with open(f"{out_dir}/logs/gp_run_{run['run_index']}.json", "w", encoding="utf-8") as f:
             json.dump(records, f, indent=2)
     print(f"Convergence logs -> {out_dir}/logs/gp_run_*.json")
     return out
+
+
+def run_evaluation(
+    campaign_path: str,
+    seeds_path: str = "results/test_seeds.json",
+    out_dir: str = "results",
+    scenarios: Optional[List[str]] = None,
+    n_seeds: Optional[int] = None,
+    validation_seeds: Optional[List[int]] = None,
+    selected_policies_path: Optional[str] = None,
+    config_path: str = "config/default.yaml",
+) -> Dict[str, Any]:
+    """Delegate evaluation to the validation-locked section 9.2 pipeline."""
+    from .run_evaluation import run_evaluation as run_locked_evaluation
+
+    return run_locked_evaluation(
+        campaign_path=campaign_path,
+        seeds_path=seeds_path,
+        out_dir=out_dir,
+        scenarios=scenarios,
+        n_seeds=n_seeds,
+        validation_seeds=validation_seeds,
+        selected_policies_path=selected_policies_path,
+        config_path=config_path,
+    )
 
 
 def run_gp_vs_heuristic(
@@ -407,6 +454,10 @@ if __name__ == "__main__":
         help="Path to test_seeds.json (for evaluate mode).",
     )
     parser.add_argument(
+        "--selections", default="results/logs/selected_policies.json",
+        help="Frozen validation-selected policies (for production evaluate mode).",
+    )
+    parser.add_argument(
         "--out-dir", default="results",
         help="Output directory (default: results/).",
     )
@@ -423,6 +474,9 @@ if __name__ == "__main__":
         res = run_evaluation(
             campaign_path=args.campaign, seeds_path=args.seeds,
             out_dir=args.out_dir, n_seeds=args.n_seeds,
+            selected_policies_path=(
+                args.selections if args.n_seeds is None else None
+            ),
         )
         print(f"\nDone. {len(res['seeds'])} seeds evaluated.")
         print("Next: python -m src.udc.analysis --mode gp_vs_heuristic --input results/logs/per_seed_results.json")

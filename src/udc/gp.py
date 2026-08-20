@@ -28,6 +28,11 @@ from deap import base, creator, gp, tools
 
 from src.udc.contract import Block, HOLD, LinkState, Priority
 
+# Supervisor-approved and frozen after corrected G1 (2026-08-13).
+# LinkState intentionally remains the frozen contract and therefore does not
+# carry queue capacity.  All three configured links use this same capacity.
+QUEUE_CAPACITY_BYTES = 64_000_000.0
+
 # ===========================================================================
 # Phase 1: Marker Types (no inheritance relationship — avoids bool-is-int)
 # ===========================================================================
@@ -126,12 +131,13 @@ def _snr_norm(ctx: Ctx) -> Float:
 
 
 def _queue_bytes_norm(ctx: Ctx) -> Float:
-    """Normalised queue occupancy: ``queue_bytes / 10_000_000``.
+    """Normalised queue occupancy: ``queue_bytes / queue_capacity``.
 
-    Queue capacity is 10 MB.  Normalising to [0, 1] gives a congestion
-    indicator.
+    Corrected G1 froze every link queue at 64 MB. Normalising by that capacity
+    maps an empty/full queue to 0/1 and keeps this terminal consistent with
+    the simulator and the Static Priority Heuristic.
     """
-    return ctx.st.queue_bytes / 10_000_000.0
+    return ctx.st.queue_bytes / QUEUE_CAPACITY_BYTES
 
 
 def _block_size_norm(ctx: Ctx) -> Float:
@@ -193,10 +199,10 @@ def _is_available(ctx: Ctx) -> Bool:
 def _is_congested(ctx: Ctx) -> Bool:
     """Whether the link queue is near overflow.
 
-    True when queue occupancy exceeds 70% of the 10 MB capacity.
+    True when queue occupancy exceeds 70% of the frozen 64 MB capacity.
     This matches the methodology's ``queue_bytes > 0.7 * capacity`` definition.
     """
-    return ctx.st.queue_bytes > 0.7 * 10_000_000.0
+    return ctx.st.queue_bytes > 0.7 * QUEUE_CAPACITY_BYTES
 
 
 def _is_critical(ctx: Ctx) -> Bool:
@@ -304,6 +310,111 @@ def create_pset() -> gp.PrimitiveSetTyped:
     pset.addEphemeralConstant("rc", partial(random.uniform, -1.0, 1.0), Float)
 
     return pset
+
+
+def build_handwritten_static_priority_tree(
+    pset: gp.PrimitiveSetTyped,
+) -> gp.PrimitiveTree:
+    """Build the methodology section 10.4 interpreter-gate tree.
+
+    The tree uses only the published section 6.1 primitives and constants in
+    the allowed [-1, 1] range.  It encodes the routing logic of section 7.1:
+
+    * CRITICAL prefers fiber, then optical, then acoustic via ``rate_norm``.
+    * HIGH prefers uncongested fiber, then optical, then acoustic.
+    * MEDIUM/LOW choose the least-loaded fiber/optical link, using acoustic
+      only when neither faster link is available.
+    * ``GPController`` supplies R1 (HOLD when no link is available).
+
+    A priority-dependent base term preserves CRITICAL > HIGH > MEDIUM > LOW
+    service ordering.  A 0.01 routing term is too small to reverse that order
+    but is sufficient to distinguish candidate links for ``decide()``.
+
+    This is a fixed verification tree, not an extra evolutionary primitive or
+    a replacement baseline.
+    """
+
+    ctx = [pset.mapping["ctx"]]
+
+    def constant(value: float) -> list:
+        if not -1.0 <= value <= 1.0:
+            raise ValueError("handwritten-tree constants must be in [-1, 1]")
+        return [gp.Terminal(value, False, Float)]
+
+    def primitive(name: str, *children: list) -> list:
+        nodes = [pset.mapping[name]]
+        for child in children:
+            nodes.extend(child)
+        return nodes
+
+    def feature(name: str) -> list:
+        return primitive(name, ctx)
+
+    priority = feature("priority_norm")
+    queue = feature("queue_bytes_norm")
+    critical = feature("is_critical")
+    congested = feature("is_congested")
+
+    # 1 + priority_norm preserves the heuristic's four priority levels for
+    # queue service while keeping the complete score positive (no accidental
+    # HOLD at the controller's zero defer threshold).
+    service_order = primitive("add", constant(1.0), priority)
+
+    is_high = primitive("gt", feature("priority_norm"), constant(0.5))
+    is_fiber = primitive("gt", feature("rate_norm"), constant(0.75))
+    is_optical_or_faster = primitive(
+        "gt", feature("rate_norm"), constant(0.1)
+    )
+    # Stable per-modality ranks avoid allowing small Gaussian rate changes to
+    # reorder equal-priority blocks inside one queue. The thresholds remain
+    # separated under all five frozen scenario degradations.
+    link_preference = primitive(
+        "if_then_else",
+        is_fiber,
+        constant(1.0),
+        primitive(
+            "if_then_else",
+            is_optical_or_faster,
+            constant(0.5),
+            constant(0.0),
+        ),
+    )
+    congested_fiber = primitive("and_", is_fiber, congested)
+    high_route = primitive(
+        "if_then_else",
+        congested_fiber,
+        constant(-1.0),
+        link_preference,
+    )
+
+    is_acoustic = primitive("lt", feature("rate_norm"), constant(0.1))
+    least_loaded_fast_link = primitive(
+        "sub", constant(1.0), feature("queue_bytes_norm")
+    )
+    medium_low_route = primitive(
+        "if_then_else",
+        is_acoustic,
+        constant(-1.0),
+        least_loaded_fast_link,
+    )
+
+    routing = primitive(
+        "if_then_else",
+        critical,
+        link_preference,
+        primitive(
+            "if_then_else",
+            is_high,
+            high_route,
+            medium_low_route,
+        ),
+    )
+    expression = primitive(
+        "add",
+        service_order,
+        primitive("mul", constant(0.01), routing),
+    )
+    return gp.PrimitiveTree(expression)
 
 
 # ===========================================================================

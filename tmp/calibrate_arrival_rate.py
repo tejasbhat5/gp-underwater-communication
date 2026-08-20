@@ -27,7 +27,12 @@ from src.udc.baselines import StaticPriorityHeuristic
 from src.udc.episode import EpisodeRunner
 
 # Calibration seed pool ONLY (sealed test seeds 900-919 are never used).
-CALIBRATION_SEEDS = list(range(800, 820))
+CALIBRATION_SEEDS_PATH = Path("results/calibration_seeds.json")
+CALIBRATION_SEEDS = json.loads(
+    CALIBRATION_SEEDS_PATH.read_text(encoding="utf-8")
+)
+if CALIBRATION_SEEDS != list(range(800, 820)):
+    raise ValueError("Calibration requires the locked seed band 800..819")
 
 # G1 corrected normal range.
 NORMAL_LOWER = 0.85

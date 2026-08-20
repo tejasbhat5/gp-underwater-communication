@@ -18,6 +18,7 @@ import tempfile
 from typing import Any, Dict, List
 
 import pytest
+import yaml
 
 from src.udc.analysis import (
     load_records,
@@ -463,30 +464,43 @@ class TestReconstructController:
 # ---------------------------------------------------------------------------
 
 class TestRunEvaluation:
-    """Run a minimal end-to-end evaluation (1 run, 1 scenario, 3 seeds)."""
+    """Run a minimal one-policy-per-seed evaluation with synthetic data."""
 
     @pytest.fixture
     def minimal_campaign(self, tmp_path):
-        run = _fake_run(0, n_pareto=2)
+        runs = [_fake_run(index, n_pareto=2) for index in range(3)]
         campaign_path = tmp_path / "logs" / "campaign_results.json"
-        _write_json(str(campaign_path), [run])
+        _write_json(str(campaign_path), runs)
         return str(campaign_path)
 
     @pytest.fixture
     def minimal_seeds(self, tmp_path):
-        seeds = [900, 901, 902]
+        seeds = [700, 701, 702]
         seeds_path = tmp_path / "test_seeds.json"
         seeds_path.write_text(json.dumps(seeds))
         return str(seeds_path)
 
+    @pytest.fixture
+    def minimal_config(self, tmp_path):
+        with open("config/default.yaml", "r", encoding="utf-8") as stream:
+            config = yaml.safe_load(stream)
+        config["simulation"]["episode_duration_s"] = 0.01
+        config["traffic"]["arrival_rate_per_s"] = 1000
+        config_path = tmp_path / "fast_config.yaml"
+        config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        return str(config_path)
+
     def test_produces_per_seed_results_json(
-        self, tmp_path, minimal_campaign, minimal_seeds
+        self, tmp_path, minimal_campaign, minimal_seeds, minimal_config
     ):
         result = run_evaluation(
             campaign_path=minimal_campaign,
             seeds_path=minimal_seeds,
             out_dir=str(tmp_path),
             scenarios=["normal"],
+            n_seeds=3,
+            validation_seeds=[820],
+            config_path=minimal_config,
         )
 
         out_file = tmp_path / "logs" / "per_seed_results.json"
@@ -496,41 +510,50 @@ class TestRunEvaluation:
         assert "seeds"     in data
         assert "gp"        in data
         assert "heuristic" in data
-        assert data["seeds"] == [900, 901, 902]
+        assert data["seeds"] == [700, 701, 702]
 
     def test_result_has_correct_keys(
-        self, tmp_path, minimal_campaign, minimal_seeds
+        self, tmp_path, minimal_campaign, minimal_seeds, minimal_config
     ):
         result = run_evaluation(
             campaign_path=minimal_campaign,
             seeds_path=minimal_seeds,
             out_dir=str(tmp_path),
             scenarios=["normal"],
+            n_seeds=3,
+            validation_seeds=[820],
+            config_path=minimal_config,
         )
         for obj in ("weighted_pdr", "penalised_latency", "critical_pdr"):
             assert f"normal|{obj}" in result["gp"]
             assert f"normal|{obj}" in result["heuristic"]
 
     def test_seed_count_matches(
-        self, tmp_path, minimal_campaign, minimal_seeds
+        self, tmp_path, minimal_campaign, minimal_seeds, minimal_config
     ):
         result = run_evaluation(
             campaign_path=minimal_campaign,
             seeds_path=minimal_seeds,
             out_dir=str(tmp_path),
             scenarios=["normal"],
+            n_seeds=3,
+            validation_seeds=[820],
+            config_path=minimal_config,
         )
         for key, vals in result["gp"].items():
             assert len(vals) == 3, f"{key}: expected 3 values, got {len(vals)}"
 
     def test_values_in_valid_range(
-        self, tmp_path, minimal_campaign, minimal_seeds
+        self, tmp_path, minimal_campaign, minimal_seeds, minimal_config
     ):
         result = run_evaluation(
             campaign_path=minimal_campaign,
             seeds_path=minimal_seeds,
             out_dir=str(tmp_path),
             scenarios=["normal"],
+            n_seeds=3,
+            validation_seeds=[820],
+            config_path=minimal_config,
         )
         for label, by_seed in (("gp", result["gp"]), ("heuristic", result["heuristic"])):
             for val in by_seed.get("normal|weighted_pdr", []):
@@ -541,13 +564,16 @@ class TestRunEvaluation:
                 assert val >= 0.0, f"{label} penalised_latency={val} must be >= 0"
 
     def test_convergence_logs_written(
-        self, tmp_path, minimal_campaign, minimal_seeds
+        self, tmp_path, minimal_campaign, minimal_seeds, minimal_config
     ):
         run_evaluation(
             campaign_path=minimal_campaign,
             seeds_path=minimal_seeds,
             out_dir=str(tmp_path),
             scenarios=["normal"],
+            n_seeds=3,
+            validation_seeds=[820],
+            config_path=minimal_config,
         )
         log_file = tmp_path / "logs" / "gp_run_0.json"
         assert log_file.exists(), "Convergence log gp_run_0.json must be written"
@@ -556,7 +582,7 @@ class TestRunEvaluation:
         assert "generation" in records[0]
         assert "fitness" in records[0]
 
-    def test_empty_campaign_raises(self, tmp_path, minimal_seeds):
+    def test_empty_campaign_raises(self, tmp_path, minimal_seeds, minimal_config):
         empty_path = tmp_path / "logs" / "empty.json"
         _write_json(str(empty_path), [{"run_index": 0, "pareto_front": [], "history": []}])
         with pytest.raises(ValueError, match="No Pareto-front individuals"):
@@ -565,4 +591,7 @@ class TestRunEvaluation:
                 seeds_path=minimal_seeds,
                 out_dir=str(tmp_path),
                 scenarios=["normal"],
+                n_seeds=1,
+                validation_seeds=[820],
+                config_path=minimal_config,
             )

@@ -122,7 +122,7 @@ def test_yaml_loads() -> None:
     assert cfg["simulation"]["timestep_s"] == 0.001
     assert cfg["simulation"]["episode_duration_s"] == 60.0
     assert set(cfg["links"].keys()) == {"fiber", "optical", "acoustic"}
-    assert cfg["traffic"]["arrival_rate_per_s"] == 125
+    assert cfg["traffic"]["arrival_rate_per_s"] == 25
     assert len(cfg["scenarios"]) == 5
     assert cfg["scenarios"]["acoustic_jamming"]["i_jam_db"] == 40
 

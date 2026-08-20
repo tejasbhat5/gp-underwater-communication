@@ -1,0 +1,86 @@
+{
+  "gate": "G2 interpreter correctness",
+  "methodology_sections": [
+    "6.4",
+    "7.1",
+    "10.4"
+  ],
+  "tree": "add(add(1.0, priority_norm(ctx)), mul(0.01, if_then_else(is_critical(ctx), if_then_else(gt(rate_norm(ctx), 0.75), 1.0, if_then_else(gt(rate_norm(ctx), 0.1), 0.5, 0.0)), if_then_else(gt(priority_norm(ctx), 0.5), if_then_else(and_(gt(rate_norm(ctx), 0.75), is_congested(ctx)), -1.0, if_then_else(gt(rate_norm(ctx), 0.75), 1.0, if_then_else(gt(rate_norm(ctx), 0.1), 0.5, 0.0))), if_then_else(lt(rate_norm(ctx), 0.1), -1.0, sub(1.0, queue_bytes_norm(ctx)))))))",
+  "tree_nodes": 60,
+  "tree_height": 9,
+  "training_seeds": [
+    1,
+    2,
+    3
+  ],
+  "training_scenarios": [
+    "normal",
+    "cable_severed",
+    "acoustic_degraded"
+  ],
+  "episode_count_per_controller": 9,
+  "tree_mean_weighted_pdr": 0.8474967660225239,
+  "heuristic_mean_weighted_pdr": 0.8498980707322907,
+  "relative_error": 0.0028254031776985124,
+  "tolerance": 0.05,
+  "passed": true,
+  "calibration_seed_file_read": false,
+  "validation_seed_file_read": false,
+  "test_seed_file_read": false,
+  "per_episode": [
+    {
+      "seed": 1,
+      "scenario": "normal",
+      "tree_weighted_pdr": 0.9941935483870967,
+      "heuristic_weighted_pdr": 0.9941329856584094
+    },
+    {
+      "seed": 1,
+      "scenario": "cable_severed",
+      "tree_weighted_pdr": 0.6359846055163566,
+      "heuristic_weighted_pdr": 0.7120303125986738
+    },
+    {
+      "seed": 1,
+      "scenario": "acoustic_degraded",
+      "tree_weighted_pdr": 0.9076292559899117,
+      "heuristic_weighted_pdr": 0.8994591154947502
+    },
+    {
+      "seed": 2,
+      "scenario": "normal",
+      "tree_weighted_pdr": 0.924780316344464,
+      "heuristic_weighted_pdr": 0.9799307958477509
+    },
+    {
+      "seed": 2,
+      "scenario": "cable_severed",
+      "tree_weighted_pdr": 0.7068906410695921,
+      "heuristic_weighted_pdr": 0.664886515353805
+    },
+    {
+      "seed": 2,
+      "scenario": "acoustic_degraded",
+      "tree_weighted_pdr": 0.9087662337662338,
+      "heuristic_weighted_pdr": 0.8854097268487675
+    },
+    {
+      "seed": 3,
+      "scenario": "normal",
+      "tree_weighted_pdr": 0.9781299524564184,
+      "heuristic_weighted_pdr": 0.9814560439560439
+    },
+    {
+      "seed": 3,
+      "scenario": "cable_severed",
+      "tree_weighted_pdr": 0.6612740141557129,
+      "heuristic_weighted_pdr": 0.6203890006706908
+    },
+    {
+      "seed": 3,
+      "scenario": "acoustic_degraded",
+      "tree_weighted_pdr": 0.9098223265169293,
+      "heuristic_weighted_pdr": 0.9113881401617251
+    }
+  ]
+}

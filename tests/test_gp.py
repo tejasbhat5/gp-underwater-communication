@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import math
 import operator
+from pathlib import Path
 
 import pytest
+import yaml
 from deap import gp, tools
 
 from src.udc.contract import Block, BlockType, HOLD, LinkState, Priority
@@ -23,6 +25,7 @@ from src.udc.gp import (
     Float,
     GPController,
     Interpreter,
+    QUEUE_CAPACITY_BYTES,
     _block_size_norm,
     _if_then_else,
     _is_available,
@@ -123,7 +126,7 @@ def congested_state() -> LinkState:
         latency_ms=5.0,
         loss_rate=0.01,
         snr_db=30.0,
-        queue_bytes=8_000_000.0,  # 80% of 10 MB
+        queue_bytes=51_200_000.0,  # 80% of 64 MB
         queue_depth=50,
         degradation=0.0,
     )
@@ -278,7 +281,19 @@ class TestFloatTerminals:
 
     def test_queue_bytes_norm_congested(self, critical_block, congested_state):
         ctx = Ctx(blk=critical_block, st=congested_state, t=0.0)
-        assert _queue_bytes_norm(ctx) == pytest.approx(8_000_000 / 10_000_000)
+        assert _queue_bytes_norm(ctx) == pytest.approx(0.8)
+
+    def test_queue_capacity_matches_frozen_config(self):
+        """The GP normaliser must match every frozen simulator queue capacity."""
+        config_path = Path(__file__).resolve().parents[1] / "config" / "default.yaml"
+        with config_path.open(encoding="utf-8") as stream:
+            config = yaml.safe_load(stream)
+
+        capacities = {
+            float(link_config["queue_capacity_bytes"])
+            for link_config in config["links"].values()
+        }
+        assert capacities == {QUEUE_CAPACITY_BYTES}
 
     def test_block_size_norm_critical(self, critical_block, fiber_state):
         ctx = Ctx(blk=critical_block, st=fiber_state, t=0.0)
@@ -343,6 +358,34 @@ class TestBoolTerminals:
     def test_is_congested_true(self, critical_block, congested_state):
         ctx = Ctx(blk=critical_block, st=congested_state, t=0.0)
         assert _is_congested(ctx) is True
+
+    def test_is_congested_uses_strict_70_percent_boundary(
+        self, critical_block, fiber_state
+    ):
+        at_boundary = LinkState(
+            link_id=fiber_state.link_id,
+            available=fiber_state.available,
+            rate_bps=fiber_state.rate_bps,
+            latency_ms=fiber_state.latency_ms,
+            loss_rate=fiber_state.loss_rate,
+            snr_db=fiber_state.snr_db,
+            queue_bytes=0.7 * QUEUE_CAPACITY_BYTES,
+            queue_depth=1,
+            degradation=fiber_state.degradation,
+        )
+        above_boundary = LinkState(
+            link_id=at_boundary.link_id,
+            available=at_boundary.available,
+            rate_bps=at_boundary.rate_bps,
+            latency_ms=at_boundary.latency_ms,
+            loss_rate=at_boundary.loss_rate,
+            snr_db=at_boundary.snr_db,
+            queue_bytes=at_boundary.queue_bytes + 1.0,
+            queue_depth=at_boundary.queue_depth,
+            degradation=at_boundary.degradation,
+        )
+        assert _is_congested(Ctx(critical_block, at_boundary, 0.0)) is False
+        assert _is_congested(Ctx(critical_block, above_boundary, 0.0)) is True
 
     def test_is_critical_true(self, critical_block, fiber_state):
         ctx = Ctx(blk=critical_block, st=fiber_state, t=0.0)
@@ -545,12 +588,12 @@ class TestInterpreter:
 
 
 # =========================================================================
-# Test 10: Interpreter Verification (Day-8 Gate)
+# Test 10: Interpreter Formula Round-Trip
 # =========================================================================
 
 
-def baseline_heuristic(blk: Block, st: LinkState, t: float) -> float:
-    """Baseline heuristic: weighted sum of priority, SNR, and inverse latency."""
+def reference_score_formula(blk: Block, st: LinkState, t: float) -> float:
+    """Direct weighted formula used to verify interpreter arithmetic."""
     if not st.available:
         return -float("inf")
 
@@ -561,8 +604,8 @@ def baseline_heuristic(blk: Block, st: LinkState, t: float) -> float:
     return 0.4 * priority_score + 0.3 * snr_score + 0.3 * latency_score
 
 
-def build_heuristic_tree(pset: gp.PrimitiveSetTyped) -> gp.PrimitiveTree:
-    """Build a GP tree that encodes the baseline heuristic.
+def build_weighted_formula_tree(pset: gp.PrimitiveSetTyped) -> gp.PrimitiveTree:
+    """Build a GP tree that encodes the arithmetic reference formula.
 
     Tree structure:
         add(
@@ -595,14 +638,14 @@ def build_heuristic_tree(pset: gp.PrimitiveSetTyped) -> gp.PrimitiveTree:
 
 
 class TestInterpreterVerification:
-    """Day-8 gate: GP tree must match heuristic within 5%."""
+    """Verify a hand-built arithmetic tree against its direct formula."""
 
     def test_heuristic_tree_matches_baseline(
         self, pset, critical_block, fiber_state, optical_state, acoustic_state
     ):
-        """GP tree evaluation must be within 5% of the handwritten heuristic."""
+        """GP evaluation must reproduce the equivalent direct formula."""
         interpreter = Interpreter(pset)
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
 
         states = {
             "fiber": fiber_state,
@@ -613,7 +656,7 @@ class TestInterpreterVerification:
         for link_id, st in states.items():
             ctx = Ctx(blk=critical_block, st=st, t=0.0)
             gp_score = interpreter.evaluate(tree, ctx)
-            heuristic_score = baseline_heuristic(critical_block, st, 0.0)
+            heuristic_score = reference_score_formula(critical_block, st, 0.0)
 
             denom = max(abs(heuristic_score), 1e-10)
             rel_error = abs(gp_score - heuristic_score) / denom
@@ -627,7 +670,7 @@ class TestInterpreterVerification:
     def test_heuristic_tree_expected_scores(self, pset, critical_block):
         """Verify the heuristic tree produces expected relative ordering."""
         interpreter = Interpreter(pset)
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
 
         # Create states with known properties
         fiber = LinkState(
@@ -668,7 +711,7 @@ class TestGPControllerDecide:
         self, pset, critical_block, fiber_state, optical_state, acoustic_state
     ):
         """decide() should return the link with the highest score."""
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
         controller = GPController(tree, pset)
 
         states = {
@@ -683,7 +726,7 @@ class TestGPControllerDecide:
         self, pset, critical_block, fiber_state, optical_state, acoustic_state
     ):
         """decide() should skip unavailable links."""
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
         controller = GPController(tree, pset)
 
         # Fiber is severed
@@ -704,7 +747,7 @@ class TestGPControllerDecide:
         self, pset, critical_block, unavailable_state
     ):
         """decide() should return HOLD when no links are available."""
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
         controller = GPController(tree, pset)
 
         states = {"severed": unavailable_state}
@@ -716,7 +759,7 @@ class TestGPControllerDecide:
         self, pset, critical_block, fiber_state, optical_state, acoustic_state
     ):
         """decide() should return HOLD when best score < defer_threshold."""
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
         # Set threshold very high so all scores are below it
         controller = GPController(tree, pset, defer_threshold=100.0)
 
@@ -744,7 +787,7 @@ class TestGPControllerDecide:
             queue_bytes=0, queue_depth=0, degradation=0.0,
         )
 
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
         controller = GPController(tree, pset)
 
         states = {"beta": link_b, "alpha": link_a}
@@ -762,7 +805,7 @@ class TestGPControllerScore:
         self, pset, critical_block, fiber_state
     ):
         """score() should return a float."""
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
         controller = GPController(tree, pset)
         result = controller.score(critical_block, fiber_state, 0.0)
         assert isinstance(result, float)
@@ -771,7 +814,7 @@ class TestGPControllerScore:
         self, pset, critical_block, fiber_state
     ):
         """score() should return the same value as interpreter.evaluate()."""
-        tree = build_heuristic_tree(pset)
+        tree = build_weighted_formula_tree(pset)
         controller = GPController(tree, pset)
         interpreter = Interpreter(pset)
 

@@ -1,0 +1,111 @@
+[
+  {
+    "run_index": 0,
+    "run_seed": 1000,
+    "training_seeds": [
+      1,
+      2,
+      3
+    ],
+    "history": [
+      {
+        "generation": 0,
+        "front_fitness": [
+          [
+            0.8728006671607754,
+            5298.9952457321515,
+            0.902893444772056
+          ]
+        ],
+        "front_size": 1,
+        "unique_front_size": 1,
+        "duplicate_pct": 0.0,
+        "population_mean_weighted_pdr": 0.2588606434614534,
+        "population_mean_latency_ms": 23725.368740693353,
+        "population_mean_critical_pdr": 0.41155380187663754,
+        "population_mean_nodes": 2.75,
+        "population_mean_height": 1.25,
+        "representative": {
+          "str": "snr_norm(ctx)",
+          "nodes": 2,
+          "height": 1,
+          "fitness": [
+            0.8728006671607754,
+            5298.9952457321515,
+            0.902893444772056
+          ]
+        }
+      },
+      {
+        "generation": 1,
+        "front_fitness": [
+          [
+            0.8728006671607754,
+            5298.9952457321515,
+            0.902893444772056
+          ],
+          [
+            0.8728006671607754,
+            5298.9952457321515,
+            0.902893444772056
+          ],
+          [
+            0.8728006671607754,
+            5298.9952457321515,
+            0.902893444772056
+          ]
+        ],
+        "front_size": 3,
+        "unique_front_size": 1,
+        "duplicate_pct": 50.0,
+        "population_mean_weighted_pdr": 0.6936702095761651,
+        "population_mean_latency_ms": 11289.621252703442,
+        "population_mean_critical_pdr": 0.8583911409159036,
+        "population_mean_nodes": 2.0,
+        "population_mean_height": 1.0,
+        "representative": {
+          "str": "snr_norm(ctx)",
+          "nodes": 2,
+          "height": 1,
+          "fitness": [
+            0.8728006671607754,
+            5298.9952457321515,
+            0.902893444772056
+          ]
+        }
+      }
+    ],
+    "pareto_front": [
+      {
+        "str": "snr_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.8728006671607754,
+          5298.9952457321515,
+          0.902893444772056
+        ]
+      },
+      {
+        "str": "snr_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.8728006671607754,
+          5298.9952457321515,
+          0.902893444772056
+        ]
+      },
+      {
+        "str": "snr_norm(ctx)",
+        "nodes": 2,
+        "height": 1,
+        "fitness": [
+          0.8728006671607754,
+          5298.9952457321515,
+          0.902893444772056
+        ]
+      }
+    ]
+  }
+]

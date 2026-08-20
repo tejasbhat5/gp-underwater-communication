@@ -18,8 +18,11 @@
 # Statistics/evaluation configuration (§9) is OWNED BY STUDENT C and is
 # intentionally NOT included in this file.
 #
-# CALIBRATION RULE (§10.4, Gate G1): if calibration fails, ONLY
-# arrival_rate_per_s may be adjusted, then re-locked. Change nothing else.
+# CORRECTED CALIBRATION RULE (supervisor approval, 2026-08-13): calibration
+# uses seeds 800-819; final test seeds 900-919 remain sealed. Queue capacity
+# is fixed at 64 MB and arrival_rate_per_s is the smallest upward value from
+# 20 that places Normal Weighted PDR in [0.85, 0.98]. Cable severance is
+# judged on unweighted block-count PDR; Weighted PDR is diagnostic only.
 # =============================================================================
 
 # ---------------------------------------------------------------------------
@@ -38,8 +41,8 @@ simulation:
                                #   clock resolution for queue service + channel
                                #   update + traffic arrival sampling.
   episode_duration_s: 60.0     # MODELLING ASSUMPTION — not in methodology.
-                               #   Justification: at arrival_rate_per_s = 20
-                               #   (§2.2), 60 s yields ~1200 blocks per episode,
+                               #   Justification: at arrival_rate_per_s = 25
+                               #   (corrected G1), 60 s yields ~1500 blocks,
                                #   enough for stable PDR/latency statistics.
                                #   Short enough to keep total training time
                                #   practical.

@@ -13,18 +13,25 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import deap.gp as deap_gp
 import pytest
 import yaml
 
+import src.udc.run_evaluation as evaluation_module
 from src.udc.gp import create_pset
 from src.udc.run_evaluation import (
+    LOCKED_VALIDATION_SEEDS,
     load_campaign,
+    load_locked_validation_seeds,
     pool_pareto_front,
     reconstruct_controller,
     run_evaluation,
+    run_validation_selection,
+    select_run_policies,
 )
 
 
@@ -169,6 +176,83 @@ class TestReconstructController:
 
 
 # ---------------------------------------------------------------------------
+# Frozen validation protocol
+# ---------------------------------------------------------------------------
+
+class TestValidationProtocol:
+    def test_locked_validation_seed_file_and_disjoint_bands(self):
+        validation = load_locked_validation_seeds()
+        calibration = json.loads(
+            Path("results/calibration_seeds.json").read_text(encoding="utf-8")
+        )
+        assert validation == list(range(820, 840))
+        assert validation == LOCKED_VALIDATION_SEEDS
+        assert set(validation).isdisjoint(range(1, 501))
+        assert set(validation).isdisjoint(calibration)
+        assert set(validation).isdisjoint(range(900, 920))
+
+    @pytest.mark.parametrize("bad_seeds", [[501], [800], [900], [820, 820], []])
+    def test_selection_rejects_non_validation_or_duplicate_seeds(self, bad_seeds):
+        with pytest.raises(ValueError, match="validation seeds"):
+            select_run_policies([_fake_run(0, n_pareto=1)], bad_seeds)
+
+    def test_selection_only_freezes_one_policy_per_run_without_test_data(
+        self, tmp_path, monkeypatch
+    ):
+        class FakeRunner:
+            def __init__(self, config_path):
+                self.config_path = config_path
+
+            def run_episode(self, controller, scenario, seed):
+                return SimpleNamespace(
+                    weighted_pdr=0.8,
+                    penalised_latency_ms=100.0,
+                    critical_pdr=0.9,
+                ), []
+
+        monkeypatch.setattr(evaluation_module, "EpisodeRunner", FakeRunner)
+        runs = [_fake_run(index, n_pareto=1) for index in range(20)]
+        campaign = tmp_path / "campaign.json"
+        campaign.write_text(json.dumps(runs), encoding="utf-8")
+        validation_file = tmp_path / "validation.json"
+        validation_file.write_text(
+            json.dumps(LOCKED_VALIDATION_SEEDS), encoding="utf-8"
+        )
+        selections_file = tmp_path / "selected.json"
+
+        payload = run_validation_selection(
+            campaign_path=str(campaign),
+            validation_seeds_path=validation_file,
+            out_path=selections_file,
+        )
+
+        assert payload["test_seed_file_read"] is False
+        assert payload["selected_policy_count"] == 20
+        assert [
+            item["run_index"] for item in payload["selected_policies"]
+        ] == list(range(20))
+        assert all(
+            item["validation_seeds"] == LOCKED_VALIDATION_SEEDS
+            for item in payload["selected_policies"]
+        )
+        assert selections_file.exists()
+
+    def test_production_evaluation_requires_pre_frozen_selections(
+        self, tmp_path
+    ):
+        campaign = tmp_path / "campaign.json"
+        campaign.write_text(
+            json.dumps([_fake_run(0, n_pareto=1)]), encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="frozen selection artifact"):
+            run_evaluation(
+                campaign_path=str(campaign),
+                seeds_path=str(tmp_path / "must_not_be_opened.json"),
+                out_dir=str(tmp_path),
+            )
+
+
+# ---------------------------------------------------------------------------
 # run_evaluation — end-to-end with synthetic campaign + 1 scenario
 # ---------------------------------------------------------------------------
 
@@ -184,7 +268,7 @@ class TestRunEvaluation:
 
     @pytest.fixture
     def minimal_seeds(self, tmp_path):
-        seeds = [900, 901, 902]
+        seeds = [700, 701, 702]
         seeds_path = tmp_path / "test_seeds.json"
         seeds_path.write_text(json.dumps(seeds))
         return str(seeds_path)
@@ -208,7 +292,7 @@ class TestRunEvaluation:
             out_dir=str(tmp_path),
             scenarios=["normal"],
             n_seeds=1,
-            validation_seeds=[501],
+            validation_seeds=[820],
             config_path=minimal_config,
         )
 
@@ -220,7 +304,7 @@ class TestRunEvaluation:
         assert "gp"        in data
         assert "heuristic" in data
         assert "random"    in data
-        assert data["seeds"] == [900]
+        assert data["seeds"] == [700]
 
     def test_result_has_correct_keys(
         self, tmp_path, minimal_campaign, minimal_seeds, minimal_config
@@ -231,7 +315,7 @@ class TestRunEvaluation:
             out_dir=str(tmp_path),
             scenarios=["normal"],
             n_seeds=1,
-            validation_seeds=[501],
+            validation_seeds=[820],
             config_path=minimal_config,
         )
         for obj in ("weighted_pdr", "penalised_latency", "critical_pdr"):
@@ -248,7 +332,7 @@ class TestRunEvaluation:
             out_dir=str(tmp_path),
             scenarios=["normal"],
             n_seeds=1,
-            validation_seeds=[501],
+            validation_seeds=[820],
             config_path=minimal_config,
         )
         for key, vals in result["gp"].items():
@@ -263,7 +347,7 @@ class TestRunEvaluation:
             out_dir=str(tmp_path),
             scenarios=["normal"],
             n_seeds=1,
-            validation_seeds=[501],
+            validation_seeds=[820],
             config_path=minimal_config,
         )
         for label, by_seed in (("gp", result["gp"]), ("heuristic", result["heuristic"])):
@@ -283,7 +367,7 @@ class TestRunEvaluation:
             out_dir=str(tmp_path),
             scenarios=["normal"],
             n_seeds=1,
-            validation_seeds=[501],
+            validation_seeds=[820],
             config_path=minimal_config,
         )
         log_file = tmp_path / "logs" / "gp_run_0.json"
@@ -303,6 +387,6 @@ class TestRunEvaluation:
                 out_dir=str(tmp_path),
                 scenarios=["normal"],
                 n_seeds=1,
-                validation_seeds=[501],
+                validation_seeds=[820],
                 config_path=minimal_config,
             )

@@ -82,6 +82,11 @@ results/*.pdf
 results/*.txt
 results/*.log
 
+# Locked experimental protocol inputs (not generated outputs)
+!results/test_seeds.json
+!results/calibration_seeds.json
+!results/validation_seeds.json
+
 # OS files
 Thumbs.db
 ehthumbs.db

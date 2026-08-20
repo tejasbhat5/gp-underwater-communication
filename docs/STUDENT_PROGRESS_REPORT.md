@@ -292,7 +292,7 @@ The three declared objectives, not JFI, are used for GP fitness.
 `src/udc/run_evaluation.py` and `src/udc/analysis.py` provide:
 
 - reconstruction of saved GP trees;
-- validation-only evaluation on seeds 501-600;
+- validation-only evaluation on the supervisor-frozen seeds 820-839;
 - one ideal-point policy selected independently per run;
 - exact production checks for 20 policies and test seeds 900-919;
 - one-to-one `{run_index, test_seed}` mapping;

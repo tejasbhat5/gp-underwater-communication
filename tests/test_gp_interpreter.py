@@ -11,12 +11,20 @@ The addTerminal bug is now FIXED (terminals registered as addPrimitive with
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import deap.gp as deap_gp
 import pytest
 
 from src.udc.baselines import StaticPriorityHeuristic
 from src.udc.contract import Block, BlockType, LinkState, Priority, HOLD
-from src.udc.gp import GPController, Interpreter, Ctx, create_pset
+from src.udc.gp import (
+    GPController,
+    Interpreter,
+    Ctx,
+    build_handwritten_static_priority_tree,
+    create_pset,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -180,26 +188,70 @@ def test_gp_interpreter_priority_norm():
 # Gate G2 — routing decision level (now passes with fixed terminals)
 # ---------------------------------------------------------------------------
 
-def test_gate_g2_handcrafted_heuristic_tree_equivalence():
-    """Gate G2: add(snr_norm, priority_norm) routes CRITICAL to highest-SNR link."""
+def test_gate_g2_handwritten_tree_encodes_static_heuristic_rules():
+    """Gate G2: the fixed typed tree reproduces heuristic rules R1--R4."""
     pset = create_pset()
-    tree = deap_gp.PrimitiveTree.from_string(
-        "add(snr_norm(ctx), priority_norm(ctx))", pset
-    )
+    tree = build_handwritten_static_priority_tree(pset)
     controller = GPController(tree=tree, pset=pset)
-    blk_critical = Block("B1", BlockType.EMERGENCY, 2000, Priority.CRITICAL, 0.0, 30.0, 30.0)
 
-    # All links up: fiber has highest SNR (40 dB) → should win
-    decision = controller.decide(blk_critical, _make_states(), 0.0)
-    assert decision == "fiber", f"Expected fiber, got {decision!r}"
+    def block(priority: Priority, index: int) -> Block:
+        block_type = {
+            Priority.CRITICAL: BlockType.EMERGENCY,
+            Priority.HIGH: BlockType.CONTROL,
+            Priority.MEDIUM: BlockType.TELEMETRY,
+            Priority.LOW: BlockType.SENSOR,
+        }[priority]
+        return Block(
+            f"B{index}", block_type, 10_000, priority, 0.0, 30.0, 30.0
+        )
 
-    # Fiber severed: optical (25 dB) should win
-    decision = controller.decide(blk_critical, _make_states(fiber_avail=False), 0.0)
-    assert decision == "optical", f"Expected optical, got {decision!r}"
+    def queues(states: dict, fiber: float, optical: float) -> dict:
+        updated = dict(states)
+        updated["fiber"] = replace(
+            states["fiber"], queue_bytes=fiber, queue_depth=int(fiber > 0)
+        )
+        updated["optical"] = replace(
+            states["optical"], queue_bytes=optical, queue_depth=int(optical > 0)
+        )
+        return updated
 
-    # Fiber + optical severed: acoustic is only option
-    decision = controller.decide(blk_critical, _make_states(fiber_avail=False, optical_avail=False), 0.0)
-    assert decision == "acoustic", f"Expected acoustic, got {decision!r}"
+    critical = block(Priority.CRITICAL, 1)
+    high = block(Priority.HIGH, 2)
+    medium = block(Priority.MEDIUM, 3)
+    low = block(Priority.LOW, 4)
+    cases = [
+        (critical, _make_states(False, False, False)),
+        (critical, _make_states()),
+        (critical, _make_states(fiber_avail=False)),
+        (critical, _make_states(False, False, True)),
+        (high, _make_states()),
+        (high, queues(_make_states(), 50_000_000.0, 0.0)),
+        (
+            high,
+            queues(
+                _make_states(optical_avail=False), 50_000_000.0, 0.0
+            ),
+        ),
+        (medium, queues(_make_states(), 20_000_000.0, 10_000_000.0)),
+        (medium, queues(_make_states(), 5_000_000.0, 10_000_000.0)),
+        (low, queues(_make_states(), 20_000_000.0, 10_000_000.0)),
+        (low, _make_states(False, False, True)),
+    ]
+
+    heuristic = StaticPriorityHeuristic.from_config()
+    for blk, states in cases:
+        assert controller.decide(blk, states, 0.0) == heuristic.decide(
+            blk, states, 0.0
+        )
+
+    # The same tree is also the service key and must retain pure priority
+    # ordering after its small routing tie-break term is added.
+    fiber = _make_states()["fiber"]
+    scores = [
+        controller.score(blk, fiber, 0.0)
+        for blk in (critical, high, medium, low)
+    ]
+    assert scores == sorted(scores, reverse=True)
 
 
 # ---------------------------------------------------------------------------
@@ -208,22 +260,34 @@ def test_gate_g2_handcrafted_heuristic_tree_equivalence():
 
 @pytest.mark.slow
 def test_gate_g2_episode_pdr_equivalence():
-    """Gate G2b (slow): GP tree PDR within 0.15 of heuristic on a full episode."""
+    """Gate G2: section 6.4 mean Weighted PDR is within 5% of heuristic."""
     from src.udc.episode import EpisodeRunner
 
     pset = create_pset()
-    tree = deap_gp.PrimitiveTree.from_string(
-        "add(snr_norm(ctx), priority_norm(ctx))", pset
-    )
+    tree = build_handwritten_static_priority_tree(pset)
     controller = GPController(tree=tree, pset=pset)
     heuristic  = StaticPriorityHeuristic.from_config()
     runner     = EpisodeRunner()
 
-    res_tree, _ = runner.run_episode(controller, "normal", seed=900)
-    res_h,    _ = runner.run_episode(heuristic,  "normal", seed=900)
+    scenarios = ("normal", "cable_severed", "acoustic_degraded")
+    seeds = (1, 2, 3)
+    tree_values = []
+    heuristic_values = []
+    for seed in seeds:
+        for scenario in scenarios:
+            res_tree, _ = runner.run_episode(controller, scenario, seed)
+            res_h, _ = runner.run_episode(heuristic, scenario, seed)
+            tree_values.append(res_tree.weighted_pdr)
+            heuristic_values.append(res_h.weighted_pdr)
 
-    print(
-        f"Gate G2b — Tree PDR: {res_tree.weighted_pdr:.4f}, "
-        f"Heuristic PDR: {res_h.weighted_pdr:.4f}"
+    tree_mean = sum(tree_values) / len(tree_values)
+    heuristic_mean = sum(heuristic_values) / len(heuristic_values)
+    relative_error = abs(tree_mean - heuristic_mean) / max(
+        abs(heuristic_mean), 1e-12
     )
-    assert abs(res_tree.weighted_pdr - res_h.weighted_pdr) < 0.15
+    print(
+        f"Gate G2 section 6.4 mean: tree={tree_mean:.6f}, "
+        f"heuristic={heuristic_mean:.6f}, "
+        f"relative_error={relative_error:.6%}"
+    )
+    assert relative_error <= 0.05

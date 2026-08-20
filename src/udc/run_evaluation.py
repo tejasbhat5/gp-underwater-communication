@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import deap.gp as deap_gp
@@ -45,6 +46,18 @@ from .evolve import TRAINING_SCENARIOS
 SCENARIOS  = ["normal", "cable_severed", "acoustic_degraded",
                "acoustic_jamming", "compound_failure"]
 OBJECTIVES = ["weighted_pdr", "penalised_latency", "critical_pdr"]
+
+# Supervisor-approved seed map (2026-08-20). The methodology's original
+# 501..600 validation pool is superseded by 820..839 so validation cannot
+# reuse training (1..500) or calibration (800..819) observations.
+LOCKED_VALIDATION_SEEDS = list(range(820, 840))
+DEFAULT_VALIDATION_SEEDS_PATH = Path("results/validation_seeds.json")
+DEFAULT_SELECTIONS_PATH = Path("results/logs/selected_policies.json")
+SELECTION_RULE = (
+    "Per run, normalize the three validation objectives to [0,1] across "
+    "that run's Pareto front; minimize Euclidean distance to ideal point "
+    "(1,0,1); break ties by smaller node count."
+)
 
 _OBJ_FN = {
     "weighted_pdr":      weighted_pdr,
@@ -76,6 +89,30 @@ def load_campaign(path: str) -> List[Dict[str, Any]]:
     if isinstance(data, dict):
         data = [data]
     return data
+
+
+def load_locked_validation_seeds(
+    path: str | Path = DEFAULT_VALIDATION_SEEDS_PATH,
+) -> List[int]:
+    """Load and verify the supervisor-frozen validation band 820..839."""
+    with Path(path).open("r", encoding="utf-8") as stream:
+        seeds = json.load(stream)
+    if seeds != LOCKED_VALIDATION_SEEDS:
+        raise ValueError(
+            "validation seed file must contain exactly the locked band "
+            "820..839 in ascending order"
+        )
+    return seeds
+
+
+def _validate_validation_seeds(validation_seeds: List[int]) -> None:
+    """Reject empty, duplicate, or out-of-band validation seed sets."""
+    if not validation_seeds:
+        raise ValueError("validation seeds must not be empty")
+    if len(set(validation_seeds)) != len(validation_seeds):
+        raise ValueError("validation seeds must not contain duplicates")
+    if any(seed not in LOCKED_VALIDATION_SEEDS for seed in validation_seeds):
+        raise ValueError("validation seeds must be within 820..839")
 
 
 def pool_pareto_front(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -122,8 +159,13 @@ def select_run_policies(
     config_path: str = "config/default.yaml",
 ) -> List[Dict[str, Any]]:
     """Select one policy per run using validation data only (§9.2)."""
-    if not validation_seeds or any(seed < 501 or seed > 600 for seed in validation_seeds):
-        raise ValueError("validation seeds must be within 501..600")
+    _validate_validation_seeds(validation_seeds)
+
+    run_indices = [run.get("run_index") for run in runs]
+    if any(index is None for index in run_indices):
+        raise ValueError("every campaign run must have a run_index")
+    if len(set(run_indices)) != len(run_indices):
+        raise ValueError("campaign run_index values must be unique")
 
     runner = EpisodeRunner(config_path=config_path)
     selected: List[Dict[str, Any]] = []
@@ -151,8 +193,68 @@ def select_run_policies(
         selected.append({
             "run_index": run.get("run_index"),
             "validation_seeds": list(validation_seeds),
+            "selection_rule": SELECTION_RULE,
+            "validated_candidate_count": len(validated_front),
             "policy": select_best_tree_from_pareto(validated_front),
         })
+    return selected
+
+
+def run_validation_selection(
+    campaign_path: str,
+    validation_seeds_path: str | Path = DEFAULT_VALIDATION_SEEDS_PATH,
+    out_path: str | Path = DEFAULT_SELECTIONS_PATH,
+    config_path: str = "config/default.yaml",
+) -> Dict[str, Any]:
+    """Select and save one policy per run without reading any test seeds."""
+    runs = load_campaign(campaign_path)
+    if not pool_pareto_front(runs):
+        raise ValueError(
+            "No Pareto-front individuals found in campaign file. "
+            "Check that evolve.py completed successfully."
+        )
+    validation_seeds = load_locked_validation_seeds(validation_seeds_path)
+    selected = select_run_policies(runs, validation_seeds, config_path)
+    payload = {
+        "campaign_path": str(campaign_path),
+        "validation_seed_file": str(validation_seeds_path),
+        "validation_seeds": validation_seeds,
+        "selection_rule": SELECTION_RULE,
+        "test_seed_file_read": False,
+        "selected_policy_count": len(selected),
+        "selected_policies": selected,
+    }
+    destination = Path(out_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return payload
+
+
+def load_frozen_selections(
+    path: str | Path = DEFAULT_SELECTIONS_PATH,
+) -> List[Dict[str, Any]]:
+    """Load selections frozen before the final test-seed file is opened."""
+    with Path(path).open("r", encoding="utf-8") as stream:
+        payload = json.load(stream)
+    if payload.get("validation_seeds") != LOCKED_VALIDATION_SEEDS:
+        raise ValueError("frozen selections do not use validation seeds 820..839")
+    if payload.get("test_seed_file_read") is not False:
+        raise ValueError("selection artifact does not prove test seeds stayed sealed")
+    selected = payload.get("selected_policies")
+    if not isinstance(selected, list) or not selected:
+        raise ValueError("frozen selection artifact contains no selected policies")
+    if payload.get("selected_policy_count") != len(selected):
+        raise ValueError("frozen selected-policy count is inconsistent")
+    run_indices = [item.get("run_index") for item in selected]
+    if any(index is None for index in run_indices):
+        raise ValueError("frozen selection is missing a run_index")
+    if len(set(run_indices)) != len(run_indices):
+        raise ValueError("frozen selections contain duplicate run_index values")
+    if any(
+        item.get("validation_seeds") != LOCKED_VALIDATION_SEEDS
+        for item in selected
+    ):
+        raise ValueError("a frozen policy was not selected on all seeds 820..839")
     return selected
 
 
@@ -163,6 +265,8 @@ def run_evaluation(
     scenarios: Optional[List[str]] = None,
     n_seeds: Optional[int] = None,
     validation_seeds: Optional[List[int]] = None,
+    validation_seeds_path: str | Path = DEFAULT_VALIDATION_SEEDS_PATH,
+    selected_policies_path: Optional[str | Path] = None,
     config_path: str = "config/default.yaml",
 ) -> Dict[str, Any]:
     """Full Student C evaluation pipeline (§9.2 + §9.3 setup).
@@ -201,10 +305,22 @@ def run_evaluation(
             "No Pareto-front individuals found in campaign file. "
             "Check that evolve.py completed successfully."
         )
-    if validation_seeds is None:
-        validation_seeds = list(range(501, 601))
-    selected = select_run_policies(runs, validation_seeds, config_path)
-    print(f"  Selected {len(selected)} policy/policies independently on validation data.")
+    if selected_policies_path is not None:
+        selected = load_frozen_selections(selected_policies_path)
+        print(f"  Loaded {len(selected)} policy/policies frozen on validation data.")
+    else:
+        if n_seeds is None:
+            raise ValueError(
+                "production test evaluation requires a frozen selection "
+                "artifact created before test seeds are opened"
+            )
+        if validation_seeds is None:
+            validation_seeds = load_locked_validation_seeds(validation_seeds_path)
+        selected = select_run_policies(runs, validation_seeds, config_path)
+        print(
+            f"  Selected {len(selected)} policy/policies independently on "
+            "validation data for this non-production smoke evaluation."
+        )
 
     heuristic = StaticPriorityHeuristic.from_config(config_path)
     runner = EpisodeRunner(config_path=config_path)
@@ -285,16 +401,31 @@ def run_evaluation(
         if not history:
             continue
         # Map correct Methodology 6.2 objectives
-        records = [
-            {
+        records = []
+        for h in history:
+            representative = h.get("representative", {})
+            rep_fitness = representative.get("fitness")
+            records.append({
                 "generation": h["generation"],
-                "fitness": h.get("best_weighted_pdr", 0.0),
-                "latency": h.get("best_latency_ms", 0.0),
+                "fitness": (
+                    rep_fitness[0] if rep_fitness is not None
+                    else h.get("best_weighted_pdr", 0.0)
+                ),
+                "latency": (
+                    rep_fitness[1] if rep_fitness is not None
+                    else h.get("best_latency_ms", 0.0)
+                ),
                 "throughput": h.get("best_throughput_mbps", 0.0),
-                "pdr": h.get("best_critical_pdr", 0.0),
-            }
-            for h in history
-        ]
+                "pdr": (
+                    rep_fitness[2] if rep_fitness is not None
+                    else h.get("best_critical_pdr", 0.0)
+                ),
+                "hypervolume": h.get("hypervolume"),
+                "front_size": h.get("front_size"),
+                "duplicate_pct": h.get("duplicate_pct"),
+                "nodes": representative.get("nodes"),
+                "height": representative.get("height"),
+            })
         log_path = f"{out_dir}/logs/gp_run_{run['run_index']}.json"
         with open(log_path, "w", encoding="utf-8") as f:
             json.dump(records, f, indent=2)
@@ -328,6 +459,24 @@ if __name__ == "__main__":
         help="Path to test_seeds.json (default: results/test_seeds.json)",
     )
     parser.add_argument(
+        "--validation-seeds",
+        default=str(DEFAULT_VALIDATION_SEEDS_PATH),
+        help="Locked validation seed file (must contain 820..839).",
+    )
+    parser.add_argument(
+        "--selections",
+        default=str(DEFAULT_SELECTIONS_PATH),
+        help="Frozen validation-selection artifact.",
+    )
+    parser.add_argument(
+        "--select-only",
+        action="store_true",
+        help=(
+            "Select and freeze one policy per run on validation seeds only; "
+            "do not open or evaluate test seeds."
+        ),
+    )
+    parser.add_argument(
         "--out-dir",
         default="results",
         help="Output directory (default: results/).",
@@ -343,11 +492,27 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
+    if args.select_only:
+        selection_result = run_validation_selection(
+            campaign_path=args.campaign,
+            validation_seeds_path=args.validation_seeds,
+            out_path=args.selections,
+        )
+        print(
+            f"\nDone. {selection_result['selected_policy_count']} policies "
+            "selected without opening test seeds."
+        )
+        raise SystemExit(0)
+
     result = run_evaluation(
         campaign_path=args.campaign,
         seeds_path=args.seeds,
         out_dir=args.out_dir,
         n_seeds=args.n_seeds,
+        validation_seeds_path=args.validation_seeds,
+        selected_policies_path=(
+            args.selections if args.n_seeds is None else None
+        ),
     )
     print(f"\nDone. {len(result['seeds'])} seeds evaluated.")
     print("Next: python -m src.udc.analysis --mode gp_vs_heuristic")

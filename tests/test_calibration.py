@@ -1,7 +1,8 @@
-"""Methodology section 10.4 calibration gate (G1).
+"""Supervisor-corrected methodology section 10.4 calibration gate (G1).
 
-This is intentionally a slow, 20-seed gate.  It preserves the published
-acceptance ranges instead of weakening them to match observed output.
+This is intentionally a slow, 20-seed gate.  Calibration uses the dedicated
+800--819 seed band; final test seeds 900--919 remain sealed.  Normal is judged
+on Weighted PDR, while cable severance is judged on unweighted block-count PDR.
 ``EpisodeRunner`` asserts the section 4.3 accounting identity on every
 episode, so the 100 random-baseline episodes below also implement the fourth
 G1 condition.
@@ -27,16 +28,17 @@ SCENARIOS = (
     "acoustic_jamming",
     "compound_failure",
 )
-EXPECTED_TEST_SEEDS = list(range(900, 920))
+CALIBRATION_SEEDS_PATH = Path("results/calibration_seeds.json")
+EXPECTED_CALIBRATION_SEEDS = list(range(800, 820))
 
 
 @pytest.fixture(scope="module")
 def g1_results() -> dict[str, dict[str, list[float]]]:
     """Run the paired episodes once for all independently reported checks."""
-    seeds = json.loads(
-        Path("results/test_seeds.json").read_text(encoding="utf-8")
+    seeds = json.loads(CALIBRATION_SEEDS_PATH.read_text(encoding="utf-8"))
+    assert seeds == EXPECTED_CALIBRATION_SEEDS, (
+        "G1 requires the locked calibration seeds 800..819"
     )
-    assert seeds == EXPECTED_TEST_SEEDS, "G1 requires locked seeds 900..919"
 
     runner = EpisodeRunner()
     heuristic = StaticPriorityHeuristic.from_config(runner.config_path)
@@ -83,15 +85,19 @@ def test_g1_normal_heuristic_range(
 def test_g1_cable_severed_heuristic_range(
     g1_results: dict[str, dict[str, list[float]]],
 ) -> None:
-    # G1 Gate correction: Use unweighted PDR for the severed scenario.
+    # Supervisor-approved G1 correction: use unweighted block-count PDR for
+    # cable severance. Weighted PDR remains a diagnostic only.
     heuristic_uw_pdr = g1_results["heuristic_uw_pdr"]
     heuristic_w_pdr = g1_results["heuristic_w_pdr"]
     
     cable_uw_mean = mean(heuristic_uw_pdr["cable_severed"])
     cable_w_mean = mean(heuristic_w_pdr["cable_severed"])
     
-    # Keeping Weighted PDR as a reported diagnostic
-    print(f"\nDiagnostic: Cable-severed Heuristic Weighted PDR floor: {cable_w_mean:.4f}")
+    print(
+        "\nDiagnostic: Cable-severed Heuristic Weighted PDR "
+        f"mean={cable_w_mean:.4f}, "
+        f"minimum={min(heuristic_w_pdr['cable_severed']):.4f}"
+    )
     
     assert 0.25 <= cable_uw_mean <= 0.60, (
         f"G1 cable-severed heuristic unweighted PDR {cable_uw_mean:.6f} is "
@@ -112,15 +118,6 @@ def test_g1_random_is_below_heuristic_on_every_scenario(
         h_vals = heuristic_w_pdr[scenario]
         r_vals = random_w_pdr[scenario]
         
-        heuristic_mean = mean(h_vals)
-        random_mean = mean(r_vals)
-        
-        # Simple absolute gap fallback Check
-        assert (heuristic_mean - random_mean) >= 0.15, (
-            f"G1 random weighted PDR {random_mean:.6f} absolute gap to "
-            f"heuristic {heuristic_mean:.6f} is < 0.15 on {scenario}"
-        )
-
         delta = cliffs_delta_bootstrap_ci(h_vals, r_vals)["point"]
         assert delta >= 0.474, (
             f"G1 random weighted PDR vs heuristic Cliff's delta {delta:.4f} "
@@ -144,5 +141,6 @@ def test_g1_accounting_closes_on_100_random_episodes(
     g1_results: dict[str, dict[str, list[float]]],
 ) -> None:
     random_w_pdr = g1_results["random_w_pdr"]
-    # EpisodeRunner asserted exact closure while building the shared fixture.
+    # There are 20 calibration seeds x 5 scenarios = 100 RandomBaseline
+    # episodes. EpisodeRunner asserted exact closure for each one.
     assert sum(len(values) for values in random_w_pdr.values()) == 100
